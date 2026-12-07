@@ -1,0 +1,534 @@
+"""Message and keyboard rendering. No business logic lives here."""
+from __future__ import annotations
+
+import datetime as dt
+import html
+
+from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup as K
+
+from .config import (CHAPTERS, PASS_MARK, QUESTIONS_PER_TEST, SNOOZE_OPTIONS,
+                     TIME_LIMIT_MIN, TOPIC_RUN_SIZE)
+from .content import Category, Question, Topic
+from .gamification import ACHIEVEMENTS, level_for, progress_bar
+from .quiz import Session
+
+LETTERS = "ABCDEFGH"
+NUMBER_WORD = {2: "TWO", 3: "THREE", 4: "FOUR", 5: "FIVE", 6: "SIX"}
+TESTS_PER_PAGE = 20
+
+
+def esc(s: str) -> str:
+    return html.escape(str(s), quote=False)
+
+
+def fmt_time(seconds: int) -> str:
+    m, s = divmod(max(0, seconds), 60)
+    return f"{m}:{s:02d}"
+
+
+def fmt_day(d: dt.date) -> str:
+    return f"{d:%a} {d.day} {d:%b}"            # Sun 19 Oct
+
+
+def snooze_label(days: int) -> str:
+    return {1: "1 day", 7: "1 week"}.get(days, f"{days} days")
+
+
+# --------------------------------------------------------------------- menus
+def main_menu(name: str, xp: int, streak: int, mistakes: int, tests_passed: int,
+              daily_done: bool, n_tests: int) -> tuple[str, K]:
+    title, into, to_next = level_for(xp)
+    nxt = f"  ·  {to_next:,} XP to next rank" if to_next else "  ·  max rank"
+    streak_line = f"🔥 {streak}-day streak" if streak else "🔥 No streak yet — start one today"
+    text = (
+        f"👋 <b>Welcome, {esc(name)}</b>\n"
+        f"Your training ground for the <b>Life in the UK Test</b>.\n\n"
+        f"{title}  ·  <b>{xp:,} XP</b>{nxt}\n"
+        f"{streak_line}\n"
+        f"✅ Tests passed: <b>{tests_passed}/{n_tests}</b>\n"
+        f"{'🔁 Mistakes to review: <b>%d</b>' % mistakes if mistakes else '🔁 Mistake bank is empty'}\n\n"
+        f"<i>Real exam: {QUESTIONS_PER_TEST} questions · {TIME_LIMIT_MIN} minutes · "
+        f"{int(PASS_MARK * 100)}% to pass ({round(QUESTIONS_PER_TEST * PASS_MARK)}/{QUESTIONS_PER_TEST}).</i>"
+    )
+    kb = K([
+        [B(f"📝 Practice Tests 1–{n_tests}", callback_data="tests:0")],
+        [B("📇 Fact cards by topic", callback_data="cards")],
+        [B("⚡ Quick Test (10)", callback_data="quick"),
+         B("📚 By Chapter", callback_data="chap")],
+        [B(("✅ Daily Challenge done" if daily_done else "🎯 Daily Challenge"),
+           callback_data="daily"),
+         B(f"🔁 Mistakes ({mistakes})", callback_data="mist")],
+        [B("📊 My Progress", callback_data="prog"),
+         B("🏅 Achievements", callback_data="ach")],
+        [B("🏆 Leaderboard", callback_data="lead"),
+         B("⚙️ Settings", callback_data="set")],
+        [B("❓ How it works", callback_data="help")],
+    ])
+    return text, kb
+
+
+def tests_grid(page: int, best: dict, timed: bool, n_tests: int) -> tuple[str, K]:
+    pages = -(-n_tests // TESTS_PER_PAGE)
+    page = max(0, min(page, pages - 1))
+    start = page * TESTS_PER_PAGE + 1
+    end = min(n_tests, start + TESTS_PER_PAGE - 1)
+    rows, row = [], []
+    for n in range(start, end + 1):
+        info = best.get(str(n))
+        if info is None:
+            label = f"{n}"
+        elif info["passed"]:
+            label = f"✅{n}"
+        else:
+            label = f"❌{n}"
+        row.append(B(label, callback_data=f"t:{n}"))
+        if len(row) == 5:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+
+    if pages > 1:
+        nav = []
+        for p in range(pages):
+            a, b = p * TESTS_PER_PAGE + 1, min(n_tests, (p + 1) * TESTS_PER_PAGE)
+            label = f"{a}–{b}" if a != b else f"{a}"
+            nav.append(B(f"· {label} ·" if p == page else label, callback_data=f"tests:{p}"))
+        # Telegram caps a keyboard row at 8 buttons, and range labels are wide: 4 a row.
+        rows.extend(nav[i:i + 4] for i in range(0, len(nav), 4))
+    rows.append([B(f"⏱ Timer: {'ON' if timed else 'OFF'}", callback_data="settgl:timed"),
+                 B("🎲 Random test", callback_data="t:rand")])
+    rows.append([B("🏠 Menu", callback_data="menu")])
+
+    done = len(best)
+    passed = sum(1 for v in best.values() if v["passed"])
+    text = (
+        f"📝 <b>Practice Tests {start}–{end}</b>\n\n"
+        f"Each test is {QUESTIONS_PER_TEST} questions drawn across all five handbook chapters, "
+        f"just like the real exam. Pass mark {round(QUESTIONS_PER_TEST * PASS_MARK)}/"
+        f"{QUESTIONS_PER_TEST}. Together the {n_tests} tests cover every question in the bank.\n\n"
+        f"Attempted <b>{done}/{n_tests}</b>  ·  Passed <b>{passed}/{n_tests}</b>\n"
+        f"{progress_bar(passed, n_tests, 20)}\n\n"
+        f"✅ passed   ❌ attempted, not passed yet"
+    )
+    return text, kb_or(rows)
+
+
+def chapters_menu(acc: dict[int, tuple[int, int]], counts: dict[int, int]) -> tuple[str, K]:
+    lines = ["📚 <b>Practise by handbook chapter</b>\n",
+             "Target the material you are weakest on. 15 questions per run.\n"]
+    rows = []
+    for c, name in CHAPTERS.items():
+        n, correct = acc.get(c, (0, 0))
+        pct = f"{round(100 * correct / n)}%" if n else "—"
+        lines.append(f"<b>{c}.</b> {esc(name)}  ·  {counts.get(c, 0)} questions  ·  your accuracy: {pct}")
+        rows.append([B(f"{c}. {name[:28]}", callback_data=f"chap:{c}")])
+    rows.append([B("🏠 Menu", callback_data="menu")])
+    return "\n".join(lines), kb_or(rows)
+
+
+def kb_or(rows) -> K:
+    return K(rows)
+
+
+# --------------------------------------------------------------- fact cards
+# mastery: topic id -> (right, answered, total), where "right" counts questions whose
+# most recent answer was correct and "answered" those tried at least once.
+Mastery = dict[str, tuple[int, int, int]]
+
+
+def _known(m: tuple[int, int, int]) -> str:
+    right, answered, total = m
+    return f"{right}/{total}" + (" ✅" if total and right == total else "")
+
+
+def cards_home(categories: list[Category], mastery: Mastery, weak: list[Topic]) -> tuple[str, K]:
+    lines = [
+        "📇 <b>Fact cards</b>\n",
+        "Each card puts facts of one kind side by side — the four nations' saints, flags "
+        "and parliaments; every invention; the whole Second World War — and comes with "
+        "practice questions on just that topic.\n",
+        "<i>Numbers show how many of a topic's questions you last answered right.</i>",
+    ]
+    rows = []
+    if weak:
+        lines.append("\n🎯 <b>Your weakest topics</b>")
+        for t in weak:
+            right, answered, _ = mastery[t.id]
+            lines.append(f"{t.icon} {esc(t.title)} — {right}/{answered} right")
+            rows.append([B(f"{t.icon} {trim(t.title, 40)}", callback_data=f"card:{t.id}:0")])
+    for c in categories:
+        rows.append([B(f"{c.icon} {c.title} · {len(c.topic_ids)} cards", callback_data=f"cat:{c.id}")])
+    rows.append([B("🏠 Menu", callback_data="menu")])
+    return "\n".join(lines), K(rows)
+
+
+def category_menu(cat: Category, topics: list[Topic], mastery: Mastery) -> tuple[str, K]:
+    lines = [f"{cat.icon} <b>{esc(cat.title)}</b>\n"]
+    rows = []
+    for t in topics:
+        lines.append(f"{t.icon} {esc(t.title)}  ·  <b>{_known(mastery[t.id])}</b>")
+        rows.append([B(f"{t.icon} {trim(t.title, 44)}", callback_data=f"card:{t.id}:0")])
+    rows.append([B("⬅️ All cards", callback_data="cards"), B("🏠 Menu", callback_data="menu")])
+    return "\n".join(lines), K(rows)
+
+
+def render_card(topic: Topic, page: int, mastery: tuple[int, int, int], cat: Category,
+                from_quiz: bool) -> tuple[str, K]:
+    """One page of a fact card. from_quiz: opened from a question's feedback, so the way
+    out leads back to that question instead of into another practice run."""
+    n = len(topic.pages)
+    page = max(0, min(page, n - 1))
+    right, answered, total = mastery
+    head = f"{topic.icon} <b>{esc(topic.title)}</b>" + (f"  ·  {page + 1}/{n}" if n > 1 else "")
+    foot = (f"<i>📝 {total} questions on this card · you know {right}"
+            + (f" · {total - answered} not tried yet" if total - answered else "") + "</i>")
+    text = f"{head}\n\n{topic.pages[page]}\n\n{foot}"
+
+    suffix = ":q" if from_quiz else ""
+    rows = []
+    if n > 1:
+        nav = []
+        if page > 0:
+            nav.append(B("◀️", callback_data=f"card:{topic.id}:{page - 1}{suffix}"))
+        nav.append(B(f"{page + 1}/{n}", callback_data=f"card:{topic.id}:{page}{suffix}"))
+        if page + 1 < n:
+            nav.append(B("▶️", callback_data=f"card:{topic.id}:{page + 1}{suffix}"))
+        rows.append(nav)
+    if from_quiz:
+        rows.append([B("↩️ Back to the question", callback_data="fb")])
+    else:
+        if total:
+            rows.append([B(f"🎯 Practise {min(total, TOPIC_RUN_SIZE)} questions on this",
+                           callback_data=f"tq:{topic.id}")])
+        rows.append([B(f"⬅️ {trim(cat.title, 30)}", callback_data=f"cat:{cat.id}"),
+                     B("🏠 Menu", callback_data="menu")])
+    return text, K(rows)
+
+
+# ----------------------------------------------------------------- question
+def render_question(s: Session, q: Question, threshold: float) -> tuple[str, K]:
+    head = f"{s.title()}  ·  <b>Q{s.number}/{s.total}</b>"
+    bar = progress_bar(s.idx, s.total, 14)
+    rem = s.remaining()
+    timer = f"\n⏳ <b>{fmt_time(rem)}</b> remaining" if rem is not None else ""
+
+    if q.multi:
+        hint = f"\n<i>Select {NUMBER_WORD.get(q.n_required, q.n_required)} answers, " \
+               f"then press Submit.</i>"
+    elif q.type == "truefalse":
+        hint = f"\n<i>{esc(q.options[0])} or {esc(q.options[1])}?</i>"
+    elif q.type == "pair":
+        hint = "\n<i>Which of these two statements is correct?</i>"
+    else:
+        hint = ""
+
+    body = [f"{head}\n{bar}{timer}\n", f"<b>{esc(q.question)}</b>{hint}\n"]
+    for i, opt in enumerate(q.options):
+        mark = "🔘" if (q.multi and i in s.selected) else "▫️"
+        body.append(f"{mark} <b>{LETTERS[i]}</b>  {esc(opt)}")
+
+    rows = []
+    if q.multi:
+        for i in range(0, len(q.options), 4):
+            rows.append([B(("✅ " if j in s.selected else "") + LETTERS[j],
+                           callback_data=f"tog:{j}")
+                         for j in range(i, min(i + 4, len(q.options)))])
+        n = q.n_required
+        rows.append([B(f"Submit ({len(s.selected)}/{n})" if len(s.selected) < n
+                       else "✔️ Submit answer", callback_data="sub")])
+    elif q.type == "truefalse":
+        rows.append([B(f"{opt}", callback_data=f"a:{i}") for i, opt in enumerate(q.options)])
+    elif len(q.options) == 2:
+        rows.extend([[B(f"{LETTERS[i]}  {trim(opt, 45)}", callback_data=f"a:{i}")]
+                     for i, opt in enumerate(q.options)])
+    elif len(q.options) <= 4:
+        rows.append([B(LETTERS[i], callback_data=f"a:{i}") for i in range(len(q.options))])
+    else:
+        for i in range(0, len(q.options), 4):
+            rows.append([B(LETTERS[j], callback_data=f"a:{j}")
+                         for j in range(i, min(i + 4, len(q.options)))])
+    rows.append([B("🚪 Quit test", callback_data="quit")])
+    return "\n".join(body), K(rows)
+
+
+def trim(s: str, n: int) -> str:
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def render_feedback(s: Session, q: Question, chosen: list[int], ok: bool,
+                    card: Topic | None = None) -> tuple[str, K]:
+    head = f"{s.title()}  ·  <b>Q{s.number}/{s.total}</b>"
+    body = [f"{head}\n", f"<b>{esc(q.question)}</b>\n"]
+    for i, opt in enumerate(q.options):
+        if i in q.answer and i in chosen:
+            mark = "✅"
+        elif i in q.answer:
+            mark = "✔️"
+        elif i in chosen:
+            mark = "❌"
+        else:
+            mark = "▫️"
+        body.append(f"{mark} <b>{LETTERS[i]}</b>  {esc(opt)}")
+    verdict = "✅ <b>Correct!</b>" if ok else (
+        f"❌ <b>Not quite.</b> The answer is <b>{esc(q.answer_text())}</b>.")
+    body.append(f"\n{verdict}")
+    body.append(f"💡 <i>{esc(q.explanation)}</i>")
+    body.append(f"\n📊 Score so far: <b>{s.correct}/{s.number}</b>  ·  {esc(q.topic)}")
+
+    last = s.number == s.total
+    rows = [[B("🏁 See results" if last else "Next question ▶️", callback_data="nx")]]
+    if card:
+        rows.append([B(f"📇 Card: {trim(card.title, 34)}", callback_data=f"card:{card.id}:0:q")])
+    if not last:
+        rows.append([B("🚪 Quit test", callback_data="quit")])
+    return "\n".join(body), K(rows)
+
+
+# ------------------------------------------------------------------ results
+def render_result(s: Session, threshold: float, xp_gain: int, xp_lines: list[str],
+                  xp_total: int, streak: int, new_achievements: list, next_test: int | None,
+                  timed_out: bool) -> tuple[str, K]:
+    pct = round(100 * s.correct / s.total) if s.total else 0
+    need = s.pass_mark(threshold)
+    passed = s.correct >= need
+    title, _, to_next = level_for(xp_total)
+
+    banner = "🎉 <b>PASSED</b>" if passed else "📕 <b>NOT PASSED</b>"
+    if timed_out:
+        banner = "⏰ <b>TIME UP</b> — " + ("passed anyway 🎉" if passed else "not passed")
+
+    lines = [
+        f"🏁 <b>{s.title()} — Results</b>\n",
+        f"Score: <b>{s.correct}/{s.total}</b>  ({pct}%)",
+        f"{progress_bar(s.correct, s.total, 16)}",
+        f"Pass mark: {need}/{s.total}",
+        f"\n{banner}\n",
+        f"⏱ Time taken: <b>{fmt_time(s.elapsed())}</b>",
+        f"✨ <b>+{xp_gain} XP</b>  →  {xp_total:,} XP total",
+    ]
+    if xp_lines:
+        lines.append("<blockquote expandable>" + "\n".join(esc(l) for l in xp_lines) + "</blockquote>")
+    lines.append(f"{title}" + (f"  ·  {to_next:,} XP to next rank" if to_next else ""))
+    if streak:
+        lines.append(f"🔥 {streak}-day streak")
+    if new_achievements:
+        lines.append("\n🏅 <b>New achievement" + ("s" if len(new_achievements) > 1 else "") + "!</b>")
+        for a in new_achievements:
+            lines.append(f"{a.icon} <b>{esc(a.title)}</b> — {esc(a.desc)}")
+    if not passed:
+        short = need - s.correct
+        lines.append(f"\n<i>{short} more correct answer{'s' if short != 1 else ''} and you would have passed. "
+                     f"Review your mistakes, then try again.</i>")
+
+    rows = []
+    if s.wrong_ids:
+        rows.append([B(f"🔍 Review my {len(s.wrong_ids)} mistake"
+                       f"{'s' if len(s.wrong_ids) != 1 else ''}", callback_data="rev:0")])
+    again = []
+    if s.mode == "test":
+        again.append(B("↩️ Retry this test", callback_data=f"t:{s.ref}"))
+        if next_test:
+            again.append(B(f"Test {next_test} ▶️", callback_data=f"t:{next_test}"))
+    elif s.mode == "topic":
+        again.append(B("↩️ Go again", callback_data=f"tq:{s.ref}"))
+        again.append(B("📇 Back to the card", callback_data=f"card:{s.ref}:0"))
+    else:
+        again.append(B("↩️ Go again", callback_data={"quick": "quick", "mistakes": "mist",
+                                                    "daily": "daily"}.get(s.mode, "menu")
+                       if s.mode != "chapter" else f"chap:{s.ref}"))
+    rows.append(again)
+    rows.append([B("📊 My Progress", callback_data="prog"), B("🏠 Menu", callback_data="menu")])
+    return "\n".join(lines), K(rows)
+
+
+def render_review(wrong: list[Question], i: int) -> tuple[str, K]:
+    q = wrong[i]
+    lines = [f"🔍 <b>Review</b>  ·  {i + 1} of {len(wrong)}",
+             f"<i>{esc(q.topic)}</i>\n",
+             f"<b>{esc(q.question)}</b>\n"]
+    for j, opt in enumerate(q.options):
+        lines.append(f"{'✅' if j in q.answer else '▫️'} <b>{LETTERS[j]}</b>  {esc(opt)}")
+    lines.append(f"\n💡 <i>{esc(q.explanation)}</i>")
+    nav = []
+    if i > 0:
+        nav.append(B("◀️", callback_data=f"rev:{i - 1}"))
+    if i + 1 < len(wrong):
+        nav.append(B("▶️", callback_data=f"rev:{i + 1}"))
+    rows = [nav] if nav else []
+    rows.append([B("🏠 Menu", callback_data="menu")])
+    return "\n".join(lines), K(rows)
+
+
+# ----------------------------------------------------------------- progress
+def render_progress(stats: dict, user, best: dict, ch_rows, weak, recent, rank: int,
+                    mistakes: int, bank_total: int, n_tests: int, streak: int,
+                    topic_titles: dict[str, str] | None = None) -> tuple[str, K]:
+    acc = (100 * stats["questions_correct"] / stats["questions_answered"]
+           if stats["questions_answered"] else 0)
+    title, _, to_next = level_for(user["xp"])
+    lines = [
+        "📊 <b>Your progress</b>\n",
+        f"{title}  ·  <b>{user['xp']:,} XP</b>" + (f"  ·  {to_next:,} to next" if to_next else ""),
+        f"🏆 Leaderboard rank: <b>#{rank}</b>",
+        f"🔥 Streak: <b>{streak}</b> day(s)  ·  best {user['longest_streak']}\n",
+        f"📝 Tests attempted: <b>{stats['tests_done']}/{n_tests}</b>",
+        f"✅ Tests passed: <b>{stats['tests_passed']}/{n_tests}</b>",
+        f"{progress_bar(stats['tests_passed'], n_tests, 20)}\n",
+        f"❓ Questions answered: <b>{stats['questions_answered']:,}</b> of {bank_total:,} in the bank",
+        f"🎯 Overall accuracy: <b>{acc:.0f}%</b>",
+        f"🔁 Mistake bank: <b>{mistakes}</b>",
+    ]
+    if ch_rows:
+        lines.append("\n<b>By chapter</b>")
+        for r in ch_rows:
+            p = round(100 * r["c"] / r["n"])
+            lines.append(f"{progress_bar(r['c'], r['n'], 8)} {p:>3}%  "
+                         f"<b>Ch{r['chapter']}</b> {esc(CHAPTERS[r['chapter']][:26])} ({r['n']}q)")
+    if weak:
+        lines.append("\n<b>Weakest topics</b>  <i>(last answer right)</i>")
+        for r in weak:
+            lines.append(f"• {esc(r['topic'])} — {r['c']}/{r['n']}  ({round(100 * r['c'] / r['n'])}%)")
+    if recent:
+        lines.append("\n<b>Recent attempts</b>")
+        for r in recent:
+            tag = {"test": f"Test {r['ref']}", "quick": "Quick", "chapter": f"Ch {r['ref']}",
+                   "mistakes": "Mistakes", "daily": "Daily",
+                   "topic": "📇 " + (topic_titles or {}).get(r["ref"], "Topic"),
+                   }.get(r["mode"], r["mode"])
+            lines.append(f"{'✅' if r['passed'] else '▫️'} {esc(tag)} — {r['score']}/{r['total']}"
+                         f"  ({fmt_time(r['duration_s'])})")
+
+    rows = [[B("🔁 Drill my mistakes", callback_data="mist"),
+             B("📚 By chapter", callback_data="chap")],
+            [B("📇 Fact cards", callback_data="cards"),
+             B("🏅 Achievements", callback_data="ach")],
+            [B("🏠 Menu", callback_data="menu")]]
+    return "\n".join(lines), K(rows)
+
+
+def render_achievements(earned: set[str]) -> tuple[str, K]:
+    lines = [f"🏅 <b>Achievements</b>  —  {len(earned)}/{len(ACHIEVEMENTS)} unlocked",
+             f"{progress_bar(len(earned), len(ACHIEVEMENTS), 18)}\n"]
+    for a in ACHIEVEMENTS.values():
+        if a.code in earned:
+            lines.append(f"{a.icon} <b>{esc(a.title)}</b> — {esc(a.desc)}")
+        else:
+            lines.append(f"🔒 <s>{esc(a.title)}</s> — <i>{esc(a.desc)}</i>")
+    return "\n".join(lines), K([[B("🏠 Menu", callback_data="menu")]])
+
+
+def render_leaderboard(rows, me: int, my_rank: int) -> tuple[str, K]:
+    lines = ["🏆 <b>Leaderboard</b>  —  top learners by XP\n"]
+    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+    if not rows:
+        lines.append("<i>Nobody has scored yet. Be the first.</i>")
+    for i, r in enumerate(rows, 1):
+        name = r["first_name"] or r["username"] or f"Learner {r['user_id'] % 10000}"
+        you = " ← you" if r["user_id"] == me else ""
+        streak = f"  🔥{r['streak_days']}" if r["streak_days"] else ""
+        lines.append(f"{medals.get(i, f'{i}.')} <b>{esc(name)}</b> — {r['xp']:,} XP{streak}{you}")
+    lines.append(f"\nYour rank: <b>#{my_rank}</b>")
+    return "\n".join(lines), K([[B("🏠 Menu", callback_data="menu")]])
+
+
+def _snooze_buttons(suffix: str = "") -> list:
+    return [B(f"😴 {snooze_label(d)}", callback_data=f"snz:{d}{suffix}") for d in SNOOZE_OPTIONS]
+
+
+def render_settings(timed: bool, reminders: bool, snoozed_until: dt.date | None) -> tuple[str, K]:
+    if not reminders:
+        state = "OFF"
+    elif snoozed_until:
+        state = f"paused — next one {fmt_day(snoozed_until + dt.timedelta(days=1))}"
+    else:
+        state = "ON"
+    text = (
+        "⚙️ <b>Settings</b>\n\n"
+        f"⏱ <b>Exam timer</b>: {'ON' if timed else 'OFF'}\n"
+        f"<i>With the timer on, a full practice test runs against the real "
+        f"{TIME_LIMIT_MIN}-minute limit.</i>\n\n"
+        f"🔔 <b>Daily reminder</b>: {state}\n"
+        f"<i>An evening nudge if you have not practised that day — keeps your streak alive. "
+        f"Snooze it for a few days when you need a break.</i>"
+    )
+    rows = [
+        [B(f"⏱ Timer: {'ON ✅' if timed else 'OFF'}", callback_data="settgl:timed")],
+        [B(f"🔔 Reminder: {'ON ✅' if reminders else 'OFF'}", callback_data="settgl:reminders")],
+    ]
+    if reminders and snoozed_until:
+        rows.append([B("🔔 Resume reminders now", callback_data="snz:0")])
+    elif reminders:
+        rows.append(_snooze_buttons())
+    rows += [
+        [B("🗑 Reset all my progress", callback_data="reset")],
+        [B("🏠 Menu", callback_data="menu")],
+    ]
+    return text, K(rows)
+
+
+def render_reminder(streak: int, last_streak: int, idle_days: int,
+                    practised_before: bool) -> tuple[str, K]:
+    """The evening nudge. streak is the live streak; last_streak the stored one, which
+    still holds the length of a streak that has just lapsed."""
+    if streak:
+        text = (f"🔥 <b>Your {streak}-day streak ends at midnight.</b>\n"
+                "One quick round today keeps it going.")
+    elif idle_days == 2 and last_streak >= 2:
+        text = (f"💔 <b>Your {last_streak}-day streak ended yesterday.</b>\n"
+                "Start a new one tonight — ten questions is plenty.")
+    elif not practised_before:
+        text = ("📘 <b>Ready for your first round?</b>\n"
+                "Ten questions takes about two minutes — a good way to see where you stand.")
+    else:
+        text = ("📘 <b>A few questions today?</b>\n"
+                "Steady practice is how this exam gets passed.")
+    text += "\n\n<i>Need a break? Snooze these reminders below.</i>"
+    kb = K([
+        [B("🎯 Daily Challenge", callback_data="daily"), B("🏠 Menu", callback_data="menu")],
+        _snooze_buttons(":r"),
+    ])
+    return text, kb
+
+
+def render_snoozed(until: dt.date | None) -> tuple[str, K]:
+    if until:
+        text = (f"😴 <b>Reminders paused.</b> The next one comes on "
+                f"{fmt_day(until + dt.timedelta(days=1))}.\n"
+                f"Resume them any time in ⚙️ Settings.")
+    else:
+        text = "🔔 <b>Reminders are back on.</b>"
+    return text, K([[B("⚙️ Settings", callback_data="set"), B("🏠 Menu", callback_data="menu")]])
+
+
+def help_text(n_tests: int) -> str:
+    return (
+        "❓ <b>How this bot works</b>\n\n"
+        f"<b>The real exam.</b> {QUESTIONS_PER_TEST} multiple-choice questions in {TIME_LIMIT_MIN} minutes. "
+        f"You need <b>{round(QUESTIONS_PER_TEST * PASS_MARK)} correct ({int(PASS_MARK * 100)}%)</b> to pass. "
+        "Questions come from <i>Life in the UK: A Guide for New Residents</i> (3rd edition).\n\n"
+        "<b>Modes</b>\n"
+        f"📝 <b>Practice Tests 1–{n_tests}</b> — fixed, full-length mock exams. Test 7 is always the "
+        "same Test 7, so your scores are comparable over time. Together they cover every question "
+        "in the bank.\n"
+        "⚡ <b>Quick Test</b> — 10 random questions when you have five minutes.\n"
+        "📚 <b>By Chapter</b> — drill one chapter of the handbook at a time.\n"
+        "📇 <b>Fact cards</b> — facts of one kind side by side (the four nations' saints and "
+        "parliaments, every invention, the Second World War…), each with practice questions on "
+        "just that topic. After any answer, the 📇 button opens the card it belongs to.\n"
+        "🎯 <b>Daily Challenge</b> — 10 fresh questions, the same set for everyone each day.\n"
+        "🔁 <b>Mistakes</b> — every question you got wrong goes into your mistake bank. Answer it "
+        "correctly twice and it retires. This is the single fastest way to improve.\n\n"
+        "<b>Question types</b>\n"
+        "• Pick one of four\n• Pick <b>two</b> of four (press Submit)\n• True or false\n"
+        "• Which of two statements is correct\n\n"
+        "<b>Commands</b>\n"
+        "/start — main menu\n/test 7 — jump straight to a test\n/quick — 10 random questions\n"
+        "/cards — fact cards by topic\n"
+        "/daily — today's challenge\n/mistakes — drill your mistake bank\n/progress — your stats\n"
+        "/leaderboard — top learners\n/achievements — badges\n"
+        "/settings — timer, reminders &amp; snooze\n"
+        "/help — this screen\n\n"
+        "<i>Questions here are written to the syllabus of the official handbook for practice. "
+        "Always study the handbook itself — it is the only authoritative source for the exam.</i>"
+    )

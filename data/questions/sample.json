@@ -1,0 +1,296 @@
+{
+  "title": "Sample questions - replace with your own bank",
+  "note": "A small starter set so the bot runs straight after cloning. Delete this file once you add your own questions; see SCHEMA.md for the format.",
+  "questions": [
+    {
+      "id": "sample-c1-01",
+      "chapter": 1,
+      "topic": "Fundamental principles",
+      "question": "Which of these is a fundamental principle of British life?",
+      "options": ["The rule of law", "Compulsory voting", "Compulsory military service", "A single religion for everyone"],
+      "answer": 0,
+      "explanation": "The rule of law is one of the fundamental principles of British life, together with democracy, individual liberty, tolerance of those with different faiths and beliefs, and participation in community life."
+    },
+    {
+      "id": "sample-c1-02",
+      "chapter": 1,
+      "topic": "Responsibilities and freedoms",
+      "type": "multi2",
+      "question": "Which TWO are responsibilities that everyone living in the UK is expected to respect?",
+      "options": ["Respect and obey the law", "Vote in every election", "Treat others with fairness", "Join a political party"],
+      "answer": [0, 2],
+      "explanation": "Respecting and obeying the law and treating others with fairness are both on the list of shared responsibilities. Voting is a right, not a duty, and joining a party is a personal choice."
+    },
+    {
+      "id": "sample-c1-03",
+      "chapter": 1,
+      "topic": "Becoming a citizen",
+      "type": "truefalse",
+      "question": "To become a permanent resident or citizen of the UK, you need to be able to speak and read English.",
+      "options": ["True", "False"],
+      "answer": 0,
+      "explanation": "Applicants for settlement or citizenship must show they can speak and read English, and must pass the Life in the UK test."
+    },
+    {
+      "id": "sample-c1-04",
+      "chapter": 1,
+      "topic": "Responsibilities and freedoms",
+      "type": "pair",
+      "question": "Which of these two statements is correct?",
+      "options": ["Everyone in the UK has the right to freedom of speech, within the law", "Only British citizens are protected by UK law"],
+      "answer": 0,
+      "explanation": "Freedom of speech is one of the freedoms the UK offers to everyone who lives here, and the law protects everyone, not only citizens."
+    },
+    {
+      "id": "sample-c2-01",
+      "chapter": 2,
+      "topic": "The nations of the UK",
+      "question": "Which countries make up the United Kingdom?",
+      "options": ["England, Scotland, Wales and Northern Ireland", "England, Scotland and Wales", "England, Scotland, Wales and the Republic of Ireland", "England, Scotland, Wales, Northern Ireland and the Isle of Man"],
+      "answer": 0,
+      "explanation": "The UK is England, Scotland, Wales and Northern Ireland. 'Great Britain' means England, Scotland and Wales only."
+    },
+    {
+      "id": "sample-c2-02",
+      "chapter": 2,
+      "topic": "Crown dependencies",
+      "type": "truefalse",
+      "question": "The Channel Islands are part of the United Kingdom.",
+      "options": ["True", "False"],
+      "answer": 1,
+      "explanation": "The Channel Islands and the Isle of Man are Crown dependencies: closely linked to the UK, with their own governments, but not part of it."
+    },
+    {
+      "id": "sample-c2-03",
+      "chapter": 2,
+      "topic": "The nations of the UK",
+      "question": "What is the capital city of Wales?",
+      "options": ["Cardiff", "Swansea", "Edinburgh", "Belfast"],
+      "answer": 0,
+      "explanation": "Cardiff is the capital of Wales. Edinburgh is the capital of Scotland and Belfast the capital of Northern Ireland."
+    },
+    {
+      "id": "sample-c3-01",
+      "chapter": 3,
+      "topic": "The Norman Conquest",
+      "question": "In which year did the Battle of Hastings take place?",
+      "options": ["1066", "1215", "1415", "1666"],
+      "answer": 0,
+      "explanation": "William of Normandy defeated King Harold at Hastings in 1066."
+    },
+    {
+      "id": "sample-c3-02",
+      "chapter": 3,
+      "topic": "The Middle Ages",
+      "question": "In which year did King John agree to Magna Carta?",
+      "options": ["1215", "1066", "1415", "1588"],
+      "answer": 0,
+      "explanation": "Magna Carta was agreed in 1215. It limited the king's power and established that even the king was subject to the law."
+    },
+    {
+      "id": "sample-c3-03",
+      "chapter": 3,
+      "topic": "The Middle Ages",
+      "question": "At which battle in 1314 did Robert the Bruce defeat the English?",
+      "options": ["Bannockburn", "Culloden", "Agincourt", "Bosworth Field"],
+      "answer": 0,
+      "explanation": "Robert the Bruce won the Battle of Bannockburn in 1314, and Scotland remained unconquered by the English."
+    },
+    {
+      "id": "sample-c3-04",
+      "chapter": 3,
+      "topic": "The Tudors",
+      "question": "Who was the first Tudor king?",
+      "options": ["Henry VII", "Henry VIII", "Richard III", "Edward VI"],
+      "answer": 0,
+      "explanation": "Henry VII became king after defeating Richard III at the Battle of Bosworth Field in 1485, ending the Wars of the Roses."
+    },
+    {
+      "id": "sample-c3-05",
+      "chapter": 3,
+      "topic": "The Tudors",
+      "type": "multi2",
+      "question": "Which TWO of these were wives of Henry VIII?",
+      "options": ["Catherine of Aragon", "Anne Boleyn", "Mary, Queen of Scots", "Elizabeth of York"],
+      "answer": [0, 1],
+      "explanation": "Catherine of Aragon was Henry VIII's first wife and Anne Boleyn his second. Elizabeth of York was married to his father, Henry VII."
+    },
+    {
+      "id": "sample-c3-06",
+      "chapter": 3,
+      "topic": "The Tudors",
+      "type": "truefalse",
+      "question": "The Spanish Armada was defeated in 1588.",
+      "options": ["True", "False"],
+      "answer": 0,
+      "explanation": "In 1588 the English fleet defeated the Spanish Armada, a large fleet sent by Spain to invade England, during the reign of Elizabeth I."
+    },
+    {
+      "id": "sample-c3-07",
+      "chapter": 3,
+      "topic": "Early Britain",
+      "type": "pair",
+      "question": "Which of these two statements is correct?",
+      "options": ["The Romans left Britain in AD 410", "The Romans left Britain in 1066"],
+      "answer": 0,
+      "explanation": "The Romans left Britain in AD 410 to defend other parts of their empire. 1066 is the year of the Norman Conquest."
+    },
+    {
+      "id": "sample-c3-08",
+      "chapter": 3,
+      "topic": "A united kingdom",
+      "question": "In which year did the Act of Union create the Kingdom of Great Britain?",
+      "options": ["1707", "1801", "1603", "1922"],
+      "answer": 0,
+      "explanation": "The Act of Union of 1707 united England, Wales and Scotland as the Kingdom of Great Britain. Ireland was joined in 1801."
+    },
+    {
+      "id": "sample-c3-09",
+      "chapter": 3,
+      "topic": "Women and the vote",
+      "question": "In which year were women over 30 first given the right to vote?",
+      "options": ["1918", "1928", "1945", "1867"],
+      "answer": 0,
+      "explanation": "Women over 30 won the vote in 1918, partly in recognition of their work during the First World War. In 1928 women got the vote at 21, the same age as men."
+    },
+    {
+      "id": "sample-c3-10",
+      "chapter": 3,
+      "topic": "The Second World War",
+      "question": "Who became Prime Minister in 1940 and led Britain through most of the Second World War?",
+      "options": ["Winston Churchill", "Clement Attlee", "Neville Chamberlain", "David Lloyd George"],
+      "answer": 0,
+      "explanation": "Winston Churchill became Prime Minister in 1940 and led the country until the war in Europe was won in 1945."
+    },
+    {
+      "id": "sample-c3-11",
+      "chapter": 3,
+      "topic": "Inventions",
+      "question": "Which British scientist invented the World Wide Web?",
+      "options": ["Sir Tim Berners-Lee", "Alan Turing", "Charles Babbage", "John Logie Baird"],
+      "answer": 0,
+      "explanation": "Sir Tim Berners-Lee invented the World Wide Web. Turing's work laid the foundations of computing and Baird developed television."
+    },
+    {
+      "id": "sample-c3-12",
+      "chapter": 3,
+      "topic": "Arts and culture",
+      "question": "Who wrote Romeo and Juliet and Hamlet?",
+      "options": ["William Shakespeare", "Charles Dickens", "Geoffrey Chaucer", "Robert Burns"],
+      "answer": 0,
+      "explanation": "William Shakespeare, born in Stratford-upon-Avon, wrote Romeo and Juliet and Hamlet in the Elizabethan era."
+    },
+    {
+      "id": "sample-c4-01",
+      "chapter": 4,
+      "topic": "Patron saints and symbols",
+      "question": "Who is the patron saint of Scotland?",
+      "options": ["St Andrew", "St George", "St David", "St Patrick"],
+      "answer": 0,
+      "explanation": "St Andrew is Scotland's patron saint, with his day on 30 November. St George is England's, St David is Wales's and St Patrick is Northern Ireland's."
+    },
+    {
+      "id": "sample-c4-02",
+      "chapter": 4,
+      "topic": "Patron saints and symbols",
+      "question": "When is St George's Day?",
+      "options": ["23 April", "1 March", "17 March", "30 November"],
+      "answer": 0,
+      "explanation": "St George's Day, England's patron saint's day, is 23 April. 1 March is St David's Day, 17 March St Patrick's Day and 30 November St Andrew's Day."
+    },
+    {
+      "id": "sample-c4-03",
+      "chapter": 4,
+      "topic": "Patron saints and symbols",
+      "question": "Which flower is associated with Wales?",
+      "options": ["Daffodil", "Thistle", "Shamrock", "Rose"],
+      "answer": 0,
+      "explanation": "The daffodil is the flower of Wales. The rose is England's, the thistle Scotland's and the shamrock Northern Ireland's."
+    },
+    {
+      "id": "sample-c4-04",
+      "chapter": 4,
+      "topic": "Customs and traditions",
+      "type": "truefalse",
+      "question": "Bonfire Night on 5 November marks the failure of a plot to blow up the Houses of Parliament in 1605.",
+      "options": ["True", "False"],
+      "answer": 0,
+      "explanation": "Bonfire Night commemorates the failed Gunpowder Plot of 1605, when a group of Catholics planned to kill the Protestant king by blowing up Parliament."
+    },
+    {
+      "id": "sample-c4-05",
+      "chapter": 4,
+      "topic": "Places of interest",
+      "type": "multi2",
+      "question": "Which TWO of these landmarks are in Scotland?",
+      "options": ["Loch Lomond", "Edinburgh Castle", "Snowdonia", "The Giant's Causeway"],
+      "answer": [0, 1],
+      "explanation": "Loch Lomond and Edinburgh Castle are in Scotland. Snowdonia is in Wales and the Giant's Causeway is in Northern Ireland."
+    },
+    {
+      "id": "sample-c4-06",
+      "chapter": 4,
+      "topic": "Sport",
+      "question": "What kind of sporting event is the Grand National?",
+      "options": ["A horse race", "A rowing race", "A golf tournament", "A tennis championship"],
+      "answer": 0,
+      "explanation": "The Grand National is a famous horse race, run at Aintree near Liverpool."
+    },
+    {
+      "id": "sample-c5-01",
+      "chapter": 5,
+      "topic": "Parliament and elections",
+      "question": "How often must a general election be held in the UK?",
+      "options": ["At least every five years", "Every four years", "Every seven years", "Every two years"],
+      "answer": 0,
+      "explanation": "A general election must be held at least every five years, when MPs are elected to the House of Commons."
+    },
+    {
+      "id": "sample-c5-02",
+      "chapter": 5,
+      "topic": "Parliament and elections",
+      "question": "Where does the UK Parliament sit?",
+      "options": ["The Palace of Westminster", "Buckingham Palace", "10 Downing Street", "Holyrood"],
+      "answer": 0,
+      "explanation": "Parliament sits in the Houses of Parliament at the Palace of Westminster. Holyrood is home to the Scottish Parliament."
+    },
+    {
+      "id": "sample-c5-03",
+      "chapter": 5,
+      "topic": "The government",
+      "type": "truefalse",
+      "question": "The Prime Minister's official home is 10 Downing Street.",
+      "options": ["True", "False"],
+      "answer": 0,
+      "explanation": "10 Downing Street in central London is the Prime Minister's official home."
+    },
+    {
+      "id": "sample-c5-04",
+      "chapter": 5,
+      "topic": "The constitution",
+      "question": "Who is the head of state of the United Kingdom?",
+      "options": ["The monarch", "The Prime Minister", "The Speaker of the House of Commons", "The Lord Chancellor"],
+      "answer": 0,
+      "explanation": "The UK is a constitutional monarchy: the monarch is head of state, while the Prime Minister leads the government."
+    },
+    {
+      "id": "sample-c5-05",
+      "chapter": 5,
+      "topic": "The courts",
+      "type": "pair",
+      "question": "Which of these two statements is correct?",
+      "options": ["Judges are independent of the government", "Judges must follow the instructions of the party in power"],
+      "answer": 0,
+      "explanation": "The judiciary is independent of the government, which is an important part of the rule of law."
+    },
+    {
+      "id": "sample-c5-06",
+      "chapter": 5,
+      "topic": "The courts",
+      "question": "How many members does a jury normally have in England, Wales and Northern Ireland?",
+      "options": ["12", "15", "10", "20"],
+      "answer": 0,
+      "explanation": "A jury has 12 members in England, Wales and Northern Ireland, and 15 in Scotland."
+    }
+  ]
+}

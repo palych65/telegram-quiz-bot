@@ -1,0 +1,22 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Secrets
+.env
+
+# Runtime state: user progress, in-flight sessions, logs
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+.bot_state.pickle
+logs/
+
+# Generated from the question bank on first run
+data/tests.json
+
+# macOS
+.DS_Store
