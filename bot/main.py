@@ -41,7 +41,7 @@ def _setup_logging() -> None:
 
 
 _setup_logging()
-log = logging.getLogger("lituk")
+log = logging.getLogger("quizbot")
 
 def commands(n_tests: int) -> list[BotCommand]:
     return [

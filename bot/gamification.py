@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Iterable
 
-from .config import (LEVELS, XP_CORRECT, XP_DAILY_CHALLENGE, XP_FIRST_TIME_TEST,
-                     XP_PASS_BONUS, XP_PERFECT_BONUS, XP_STREAK_CAP, XP_STREAK_STEP,
-                     XP_WRONG)
+from .config import (LEVELS, TIME_LIMIT_MIN, XP_CORRECT, XP_DAILY_CHALLENGE,
+                     XP_FIRST_TIME_TEST, XP_PASS_BONUS, XP_PERFECT_BONUS, XP_STREAK_CAP,
+                     XP_STREAK_STEP, XP_WRONG, Section)
+
+SPEEDRUN_MIN = max(1, TIME_LIMIT_MIN // 4)     # a pass in a quarter of the time limit
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,16 +22,17 @@ class Achievement:
 ACHIEVEMENTS: dict[str, Achievement] = {a.code: a for a in [
     Achievement("first_test",   "👣", "First Steps",      "Finish your first practice test"),
     Achievement("first_pass",   "✅", "Off the Mark",     "Pass a practice test for the first time"),
-    Achievement("perfect",      "💯", "Full Marks",       "Score 24 out of 24"),
+    Achievement("perfect",      "💯", "Full Marks",       "Get every question right in a practice test"),
     Achievement("comeback",     "🔁", "Comeback",         "Pass a test you had previously failed"),
-    Achievement("speedrun",     "⚡", "Sharp Recall",     "Pass a full test in under 12 minutes"),
+    Achievement("speedrun",     "⚡", "Sharp Recall",
+                f"Pass a practice test in under {SPEEDRUN_MIN} minute{'s' if SPEEDRUN_MIN != 1 else ''}"),
     Achievement("tests_5",      "🖐", "Getting Serious",  "Complete 5 different tests"),
     Achievement("tests_10",     "🔟", "Into the Rhythm",  "Complete 10 different tests"),
     Achievement("tests_20",     "🎯", "Halfway House",    "Complete 20 different tests"),
     Achievement("tests_40",     "🏁", "The Full Forty",   "Complete 40 different tests"),
     Achievement("tests_all",    "🗺", "Grand Tour",       "Complete every practice test"),
     Achievement("passed_20",    "🥈", "Solid Ground",     "Pass 20 different tests"),
-    Achievement("passed_40",    "🥇", "Exam Ready",       "Pass 40 different tests"),
+    Achievement("passed_40",    "🥇", "Top of the Class", "Pass 40 different tests"),
     Achievement("passed_all",   "👑", "Flawless Record",  "Pass every practice test"),
     Achievement("streak_3",     "🔥", "Three in a Row",   "Practise 3 days running"),
     Achievement("streak_7",     "🔥", "Week Strong",      "Practise 7 days running"),
@@ -37,15 +41,18 @@ ACHIEVEMENTS: dict[str, Achievement] = {a.code: a for a in [
     Achievement("q_500",        "📚", "Well Read",        "Answer 500 questions"),
     Achievement("q_1000",       "🧠", "Encyclopaedic",    "Answer 1,000 questions"),
     Achievement("clean_slate",  "🧹", "Clean Slate",      "Clear a mistake bank of 10 or more"),
-    Achievement("ch_master_1",  "⚖️", "Values Expert",    "90%+ in Chapter 1 over 30+ questions"),
-    Achievement("ch_master_2",  "🗺", "Geography Expert",  "90%+ in Chapter 2 over 30+ questions"),
-    Achievement("ch_master_3",  "🏰", "History Expert",   "90%+ in Chapter 3 over 30+ questions"),
-    Achievement("ch_master_4",  "🎭", "Society Expert",   "90%+ in Chapter 4 over 30+ questions"),
-    Achievement("ch_master_5",  "🏛", "Government Expert", "90%+ in Chapter 5 over 30+ questions"),
     Achievement("daily_5",      "📅", "Daily Habit",      "Complete 5 daily challenges"),
     Achievement("daily_20",     "🗓", "Unbreakable",       "Complete 20 daily challenges"),
     Achievement("topics_10",    "📇", "Well Rounded",      "Practise 10 different fact-card topics"),
 ]}
+
+
+def add_section_achievements(sections: Iterable[Section]) -> None:
+    """One mastery badge per section of the bank, e.g. "Science Expert"."""
+    for s in sections:
+        code = f"master_{s.id}"
+        ACHIEVEMENTS.setdefault(code, Achievement(
+            code, s.icon, f"{s.name} Expert", f"90%+ in {s.name} over 30+ questions"))
 
 
 def level_for(xp: int) -> tuple[str, int, int | None]:
@@ -107,11 +114,11 @@ def check_achievements(store, user_id: int, *, mode: str, ref: str | None,
         new.append("first_test")
     if passed and mode == "test":
         new.append("first_pass")
-    if correct == total and total >= 20:
+    if correct == total and (mode == "test" or total >= 20):
         new.append("perfect")
     if passed and had_failed_before:
         new.append("comeback")
-    if passed and mode == "test" and 0 < duration_s < 12 * 60:
+    if passed and mode == "test" and 0 < duration_s < SPEEDRUN_MIN * 60:
         new.append("speedrun")
 
     for n, code in ((5, "tests_5"), (10, "tests_10"), (20, "tests_20"), (40, "tests_40"),
@@ -131,9 +138,9 @@ def check_achievements(store, user_id: int, *, mode: str, ref: str | None,
     if mistakes_before >= 10 and store.mistake_count(user_id) == 0:
         new.append("clean_slate")
 
-    for row in store.chapter_accuracy(user_id):
+    for row in store.section_accuracy(user_id):
         if row["n"] >= 30 and row["c"] / row["n"] >= 0.90:
-            new.append(f"ch_master_{row['chapter']}")
+            new.append(f"master_{row['section']}")
 
     dailies = store.conn.execute(
         "SELECT COUNT(*) c FROM attempts WHERE user_id=? AND mode='daily'", (user_id,)

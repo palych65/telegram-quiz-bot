@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Import a question set into the bot's bank, normalising whatever shape it arrives in.
 
-    python tools/import_questions.py mybank.json --chapter 3 --topic "The Tudors"
-    python tools/import_questions.py mybank.csv  --out ch3_history.json
-    python tools/import_questions.py folder/ --split-by-chapter
+    python tools/import_questions.py mybank.json --section history --topic "The Tudors"
+    python tools/import_questions.py mybank.csv  --out history.json
+    python tools/import_questions.py folder/ --split-by-section
 
 Accepts JSON (a list, or {"questions": [...]}), CSV/TSV, or a directory of either.
 Field names are matched loosely, so most exports work without editing:
@@ -14,7 +14,8 @@ Field names are matched loosely, so most exports work without editing:
              — given as an index (0- or 1-based), a letter (A/B/C/D), the answer
                text itself, or a list of any of those for pick-two questions
   explanation explanation, why, rationale, note, feedback, reason
-  chapter    chapter, ch, section       topic  topic, category, subject, tag
+  section    section, category, subject, chapter, ch, part, module, unit
+  topic      topic, subtopic, tag, theme, area
 
 Question type is inferred: two correct answers -> multi2, True/False options ->
 truefalse, two long statements -> pair, otherwise single.
@@ -30,7 +31,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from bot.config import CHAPTERS, QUESTIONS_DIR
+from bot.config import DEFAULT_SECTION, QUESTIONS_DIR, SECTIONS
 
 ALIASES = {
     "question": ("question", "q", "text", "title", "prompt", "stem", "questiontext"),
@@ -39,11 +40,22 @@ ALIASES = {
                "key", "right", "correctindex", "correct_answers"),
     "explanation": ("explanation", "why", "rationale", "note", "notes", "feedback",
                     "reason", "comment", "hint"),
-    "chapter": ("chapter", "ch", "section", "part"),
-    "topic": ("topic", "category", "subject", "tag", "theme", "area"),
+    "section": ("section", "category", "subject", "chapter", "ch", "part", "module", "unit"),
+    "topic": ("topic", "subtopic", "tag", "theme", "area"),
     "type": ("type", "kind", "questiontype"),
 }
 OPTION_COLS = re.compile(r"^(?:option|answer|choice|opt)?[_\s-]?([a-h]|[1-8])$", re.I)
+
+
+def section_id(raw) -> str:
+    """A section id safe for callback data: "Science & Nature" -> "science-nature"."""
+    sid = re.sub(r"[^a-z0-9_-]+", "-", str(raw).strip().lower()).strip("-")[:40]
+    return sid or DEFAULT_SECTION
+
+
+def section_name(sid: str) -> str:
+    s = SECTIONS.get(sid)
+    return s.name if s else sid.replace("-", " ").replace("_", " ").capitalize()
 
 
 def norm_key(k: str) -> str:
@@ -204,12 +216,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("source", help="JSON/JSONL/CSV/TSV file, or a directory of them")
-    ap.add_argument("--chapter", type=int, help="chapter to use when a row does not say")
+    ap.add_argument("--section", help="section id to use when a row does not say "
+                                      f"(default: {DEFAULT_SECTION})")
     ap.add_argument("--topic", default=None, help="topic to use when a row does not say")
     ap.add_argument("--out", help="output filename inside data/questions/")
-    ap.add_argument("--split-by-chapter", action="store_true",
-                    help="write one file per chapter instead of one combined file")
-    ap.add_argument("--prefix", default=None, help="id prefix (default: derived from chapter)")
+    ap.add_argument("--split-by-section", action="store_true",
+                    help="write one file per section instead of one combined file")
+    ap.add_argument("--prefix", default=None, help="id prefix (default: the section id)")
     ap.add_argument("--index-base", type=int, choices=(0, 1), default=None,
                     help="whether numeric answers count from 0 or from 1 "
                          "(detected automatically when the data makes it clear)")
@@ -278,7 +291,7 @@ def main() -> int:
 
     good: list[dict] = []
     skipped: list[str] = []
-    counters: dict[int, int] = {}
+    counters: dict[str, int] = {}
 
     if True:
         for where, row in staged:
@@ -291,13 +304,7 @@ def main() -> int:
                 if len(options) < 2:
                     raise ValueError(f"only {len(options)} option(s) found")
                 answer = resolve_answer(pick(row, "answer"), options, base)
-                ch = pick(row, "chapter") or args.chapter
-                if ch is None:
-                    raise ValueError("no chapter (pass --chapter)")
-                m = re.search(r"\d+", str(ch))
-                ch = int(m.group()) if m else None
-                if ch not in CHAPTERS:
-                    raise ValueError(f"chapter {ch} is not 1-5")
+                ch = section_id(pick(row, "section") or args.section or DEFAULT_SECTION)
                 qtype = infer_type(options, answer, pick(row, "type"))
                 if qtype == "multi2" and len(answer) != 2:
                     qtype = "single" if len(answer) == 1 else qtype
@@ -307,7 +314,7 @@ def main() -> int:
                     skipped.append(f"{where}: already in the bank")
                     continue
                 counters[ch] = counters.get(ch, 0) + 1
-                prefix = args.prefix or f"c{ch}"
+                prefix = args.prefix or ch[:12]
                 qid = f"{prefix}-i{counters[ch]:04d}"
                 while qid in existing_ids:
                     counters[ch] += 1
@@ -315,22 +322,22 @@ def main() -> int:
                 existing_ids.add(qid)
                 existing.add(qtext.strip().lower())
                 good.append({
-                    "id": qid, "chapter": ch,
-                    "topic": str(pick(row, "topic") or args.topic or CHAPTERS[ch]).strip(),
+                    "id": qid, "section": ch,
+                    "topic": str(pick(row, "topic") or args.topic or section_name(ch)).strip(),
                     "type": qtype, "question": qtext, "options": options,
                     "answer": answer[0] if len(answer) == 1 else answer,
-                    "explanation": " ".join(str(pick(row, "explanation")
-                                                or "See the official handbook for this topic.").split()),
+                    "explanation": " ".join(str(pick(row, "explanation") or "").split()),
                 })
             except Exception as e:
                 skipped.append(f"{where}: {e}")
 
     print(f"Parsed {len(good)} question(s); skipped {len(skipped)}.")
-    by_ch: dict[int, list[dict]] = {}
+    by_ch: dict[str, list[dict]] = {}
     for q in good:
-        by_ch.setdefault(q["chapter"], []).append(q)
+        by_ch.setdefault(q["section"], []).append(q)
     for c in sorted(by_ch):
-        print(f"  Ch{c} {CHAPTERS[c][:36]:<36} {len(by_ch[c])}")
+        note = "" if c in SECTIONS else "   (not in quiz.json yet: add it to name it)"
+        print(f"  {section_name(c)[:36]:<36} {len(by_ch[c]):>5}{note}")
     if skipped:
         print("\nSkipped rows:")
         for s in skipped[:25]:
@@ -352,10 +359,10 @@ def main() -> int:
 
     QUESTIONS_DIR.mkdir(parents=True, exist_ok=True)
     written = []
-    if args.split_by_chapter:
+    if args.split_by_section:
         for c, qs in sorted(by_ch.items()):
-            out = QUESTIONS_DIR / f"ch{c}_imported.json"
-            out.write_text(json.dumps({"chapter": c, "title": CHAPTERS[c], "questions": qs},
+            out = QUESTIONS_DIR / f"{c}_imported.json"
+            out.write_text(json.dumps({"section": c, "title": section_name(c), "questions": qs},
                                       ensure_ascii=False, indent=1), encoding="utf-8")
             written.append(out)
     else:
@@ -367,7 +374,7 @@ def main() -> int:
 
     for w in written:
         print(f"\n✅ wrote {w.relative_to(Path.cwd()) if w.is_relative_to(Path.cwd()) else w}")
-    # A changed bank means the 40 fixed tests must be redealt.
+    # A changed bank means the fixed tests must be redealt.
     from bot.config import TESTS_FILE
     TESTS_FILE.unlink(missing_ok=True)
     print("Tests will be rebuilt on next start. Run: python tools/validate.py")

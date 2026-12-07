@@ -4,25 +4,21 @@ from __future__ import annotations
 import json
 import math
 import random
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import (CHAPTERS, QUESTIONS_DIR, QUESTIONS_PER_TEST, NUM_TESTS, TESTS_FILE,
-                     TOPIC_MAP_FILE, TOPICS_FILE)
-
-# How many questions each fixed test draws from each handbook chapter.
-# Weighted by how much of the handbook each chapter occupies: history dominates,
-# then modern society and government. Chapters 1 and 2 are short.
-CHAPTER_MIX = {1: 1, 2: 1, 3: 9, 4: 7, 5: 6}
-assert sum(CHAPTER_MIX.values()) == QUESTIONS_PER_TEST
+from .config import (DEFAULT_SECTION, NUM_TESTS, QUESTIONS_DIR, QUESTIONS_PER_TEST, SECTIONS,
+                     TESTS_FILE, TOPIC_MAP_FILE, TOPICS_FILE, Section)
 
 BUILD_SEED = 20260101  # fixed, so "Test 12" is the same test for everyone, forever
+SECTION_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")   # goes into callback data
 
 
 @dataclass(slots=True)
 class Question:
     id: str
-    chapter: int
+    section: str
     topic: str
     type: str            # single | multi2 | multi | truefalse | pair
     question: str
@@ -69,9 +65,12 @@ class Bank:
 
     def __init__(self, questions_dir: Path = QUESTIONS_DIR):
         self.questions: dict[str, Question] = {}
-        self.by_chapter: dict[int, list[Question]] = {c: [] for c in CHAPTERS}
+        self.sections: dict[str, Section] = dict(SECTIONS)
+        self.by_section: dict[str, list[Question]] = {s: [] for s in self.sections}
         self.by_topic: dict[str, list[Question]] = {}
         self.tests: dict[int, list[str]] = {}
+        self.test_size = QUESTIONS_PER_TEST
+        self.mix: dict[str, int] = {}               # section -> questions per test
         self.categories: dict[str, Category] = {}
         self.topics: dict[str, Topic] = {}
         self.topics_of: dict[str, list[str]] = {}   # question id -> topic ids, best card first
@@ -84,6 +83,10 @@ class Bank:
         files = sorted(questions_dir.glob("*.json"))
         if not files:
             raise SystemExit(f"No question files found in {questions_dir}")
+        for sid in self.sections:
+            if not SECTION_ID.match(sid):
+                raise ValueError(f"quiz.json: section id {sid!r} must be 1-40 letters, "
+                                 "digits, '-' or '_'")
         for path in files:
             raw = json.loads(path.read_text(encoding="utf-8"))
             items = raw["questions"] if isinstance(raw, dict) else raw
@@ -91,32 +94,44 @@ class Bank:
                 q = self._parse(item, path)
                 if q.id in self.questions:
                     raise ValueError(f"Duplicate question id {q.id} in {path.name}")
+                if q.section not in self.sections:
+                    # Not declared in quiz.json: still usable, named after its id.
+                    self.sections[q.section] = Section(q.section, q.section.replace("_", " ")
+                                                       .replace("-", " ").capitalize())
+                    self.by_section[q.section] = []
                 self.questions[q.id] = q
-                self.by_chapter[q.chapter].append(q)
+                self.by_section[q.section].append(q)
                 self.by_topic.setdefault(q.topic, []).append(q)
+        if not self.questions:
+            raise SystemExit("The question bank is empty.")
 
     @staticmethod
     def _parse(item: dict, path: Path) -> Question:
+        qid = item.get("id")
+        if not qid:
+            raise ValueError(f"{path.name}: a question has no id")
         qtype = item.get("type", "single")
         answer = item["answer"]
         answer = [answer] if isinstance(answer, int) else list(answer)
         options = list(item["options"])
         for i in answer:
             if not 0 <= i < len(options):
-                raise ValueError(f"{item.get('id')} in {path.name}: answer index {i} out of range")
+                raise ValueError(f"{qid} in {path.name}: answer index {i} out of range")
         if qtype == "multi2" and len(answer) != 2:
-            raise ValueError(f"{item.get('id')} in {path.name}: multi2 needs exactly 2 answers")
+            raise ValueError(f"{qid} in {path.name}: multi2 needs exactly 2 answers")
         if qtype == "multi" and not 2 <= len(answer) < len(options):
-            raise ValueError(f"{item.get('id')} in {path.name}: multi needs 2..n-1 answers")
+            raise ValueError(f"{qid} in {path.name}: multi needs 2..n-1 answers")
         if qtype in ("single", "truefalse", "pair") and len(answer) != 1:
-            raise ValueError(f"{item.get('id')} in {path.name}: {qtype} needs exactly 1 answer")
-        chapter = int(item["chapter"])
-        if chapter not in CHAPTERS:
-            raise ValueError(f"{item.get('id')} in {path.name}: unknown chapter {chapter}")
+            raise ValueError(f"{qid} in {path.name}: {qtype} needs exactly 1 answer")
+        # "chapter" is accepted as an older name for "section".
+        section = str(item.get("section", item.get("chapter", DEFAULT_SECTION)))
+        if not SECTION_ID.match(section):
+            raise ValueError(f"{qid} in {path.name}: section {section!r} must be 1-40 "
+                             "letters, digits, '-' or '_'")
         return Question(
-            id=item["id"], chapter=chapter, topic=item["topic"], type=qtype,
+            id=qid, section=section, topic=item.get("topic") or section, type=qtype,
             question=item["question"], options=options, answer=answer,
-            explanation=item["explanation"],
+            explanation=item.get("explanation", ""),
         )
 
     def _load_topics(self) -> None:
@@ -143,41 +158,59 @@ class Bank:
             self.topics_of[qid] = list(tids)
 
     # ----------------------------------------------------------- test build
+    def _section_mix(self) -> dict[str, int]:
+        """How many questions each practice test draws from each section.
+
+        By each section's share of the bank, or, once any section in quiz.json has a
+        `weight`, by those weights (a section without one counts as 1). Every non-empty
+        section gets at least one slot while there are enough to go round.
+        """
+        sizes = {s: len(qs) for s, qs in self.by_section.items() if qs}
+        n = self.test_size
+        if any(self.sections[s].weight for s in sizes):
+            weights = {s: float(self.sections[s].weight or 1) for s in sizes}
+        else:
+            weights = {s: float(sizes[s]) for s in sizes}
+        total_w = sum(weights.values())
+        base = {s: 1 if len(sizes) <= n else 0 for s in sizes}
+        left = n - sum(base.values())
+        raw = {s: left * w / total_w for s, w in weights.items()}
+        mix = {s: base[s] + int(raw[s]) for s in sizes}
+        by_remainder = sorted(sizes, key=lambda s: (-(raw[s] - int(raw[s])), s))
+        for s in by_remainder[: n - sum(mix.values())]:
+            mix[s] += 1
+        return {s: q for s, q in mix.items() if q}
+
     def _build_tests(self) -> None:
         """Load the fixed tests from tests.json, or deal them from a seed.
 
         Deterministic: same bank + same seed always produces the same tests, so a
         user's "Test 7" never silently changes underneath their score history.
         At least NUM_TESTS tests are dealt, and more when the bank is big enough that
-        some questions would otherwise sit in no test. If a chapter pool is smaller
+        some questions would otherwise sit in no test. If a section pool is smaller
         than tests * its quota, it is dealt round-robin so questions repeat across
         tests but never inside one.
         """
+        # A bank smaller than one test gives shorter tests rather than repeats.
+        self.test_size = min(QUESTIONS_PER_TEST, len(self.questions))
+        self.mix = self._section_mix()
+
         if TESTS_FILE.exists():
             saved = json.loads(TESTS_FILE.read_text(encoding="utf-8"))
-            if saved.get("question_count") == len(self.questions):
-                self.tests = {int(k): v for k, v in saved["tests"].items()}
+            tests = {int(k): v for k, v in saved.get("tests", {}).items()}
+            if (saved.get("question_count") == len(self.questions) and tests
+                    and all(q in self.questions for ids in tests.values() for q in ids)):
+                self.tests = tests
                 return
 
         rng = random.Random(BUILD_SEED)
+        mix = self.mix
+        n_tests = max(NUM_TESTS, *(math.ceil(len(self.by_section[s]) / q)
+                                   for s, q in mix.items()))
 
-        # Chapters with no questions yet give their quota back to the chapters
-        # that do have them, so a partial bank still produces full-length tests.
-        mix = {c: q for c, q in CHAPTER_MIX.items() if self.by_chapter[c]}
-        if not mix:
-            raise SystemExit("The question bank is empty.")
-        shortfall = QUESTIONS_PER_TEST - sum(mix.values())
-        if shortfall:
-            order = sorted(mix, key=lambda c: -len(self.by_chapter[c]))
-            for i in range(shortfall):
-                mix[order[i % len(order)]] += 1
-
-        n_tests = max(NUM_TESTS, *(math.ceil(len(self.by_chapter[c]) / q)
-                                   for c, q in mix.items()))
-
-        pools: dict[int, list[str]] = {}
-        for ch, quota in mix.items():
-            ids = sorted(q.id for q in self.by_chapter[ch])
+        pools: dict[str, list[str]] = {}
+        for sec, quota in mix.items():
+            ids = sorted(q.id for q in self.by_section[sec])
             rng.shuffle(ids)
             need = n_tests * quota
             deck: list[str] = []
@@ -185,18 +218,18 @@ class Bank:
                 chunk = ids[:]
                 rng.shuffle(chunk)
                 deck.extend(chunk)
-            pools[ch] = deck[:need]
+            pools[sec] = deck[:need]
 
         tests: dict[int, list[str]] = {}
         for t in range(1, n_tests + 1):
             picked: list[str] = []
-            spare = [q.id for q in self.questions.values()]
+            spare = sorted(self.questions)
             rng.shuffle(spare)
-            for ch, quota in mix.items():
+            for sec, quota in mix.items():
                 start = (t - 1) * quota
-                for qid in pools[ch][start:start + quota]:
+                for qid in pools[sec][start:start + quota]:
                     if qid in picked:
-                        qid = (next((x for x in pools[ch] if x not in picked), None)
+                        qid = (next((x for x in pools[sec] if x not in picked), None)
                                or next((x for x in spare if x not in picked), qid))
                     picked.append(qid)
             rng.shuffle(picked)
@@ -214,18 +247,22 @@ class Bank:
     def test(self, number: int) -> list[Question]:
         return [self.questions[q] for q in self.tests[number]]
 
-    def sample(self, n: int, chapter: int | None = None, rng: random.Random | None = None
+    def sample(self, n: int, section: str | None = None, rng: random.Random | None = None
                ) -> list[Question]:
         rng = rng or random.Random()
-        pool = self.by_chapter[chapter] if chapter else list(self.questions.values())
+        pool = self.by_section.get(section, []) if section else list(self.questions.values())
         return rng.sample(pool, min(n, len(pool)))
 
     def by_ids(self, ids: list[str]) -> list[Question]:
         return [self.questions[i] for i in ids if i in self.questions]
 
+    def section_name(self, sid: str | None) -> str:
+        s = self.sections.get(sid or "")
+        return s.name if s else str(sid)
+
     def stats(self) -> dict:
         return {
             "total": len(self.questions),
-            "per_chapter": {c: len(v) for c, v in self.by_chapter.items()},
+            "per_section": {s: len(v) for s, v in self.by_section.items()},
             "topics": len(self.by_topic),
         }

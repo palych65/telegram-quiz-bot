@@ -12,12 +12,11 @@ from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
 from . import ui
-from .config import (CHAPTERS, DAILY_CHALLENGE_SIZE, MISTAKE_DRILL_SIZE, PASS_MARK,
-                     QUICK_TEST_SIZE, REMINDER_DAYS, SNOOZE_OPTIONS, TIME_LIMIT_MIN,
-                     TOPIC_RUN_SIZE)
+from .config import (DAILY_CHALLENGE_SIZE, MISTAKE_DRILL_SIZE, PASS_MARK, QUICK_TEST_SIZE,
+                     REMINDER_DAYS, SECTION_RUN_SIZE, TIME_LIMIT_MIN, TOPIC_RUN_SIZE)
 from .content import Bank
 from .db import Store, days_idle, live_streak, today
-from .gamification import check_achievements, xp_for_attempt
+from .gamification import add_section_achievements, check_achievements, xp_for_attempt
 from .quiz import Session
 
 log = logging.getLogger(__name__)
@@ -29,6 +28,7 @@ STORE: Store
 def init(bank: Bank, store: Store) -> None:
     global BANK, STORE
     BANK, STORE = bank, store
+    add_section_achievements(bank.sections.values())
 
 
 # ------------------------------------------------------------------ helpers
@@ -81,7 +81,8 @@ async def show_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     text, kb = ui.main_menu(
         u.first_name or "there", row["xp"], live_streak(row),
         STORE.mistake_count(u.id), stats["tests_passed"],
-        STORE.did_daily(u.id, today().isoformat()), len(BANK.tests),
+        STORE.did_daily(u.id, today().isoformat()), len(BANK.tests), BANK.test_size,
+        bool(BANK.topics),
     )
     await _send(update, text, kb)
 
@@ -127,7 +128,7 @@ async def _answer(update: Update, context: ContextTypes.DEFAULT_TYPE, chosen: li
         return
     ok = s.grade(q, chosen)
     uid = update.effective_user.id
-    STORE.record_answer(uid, None, q.id, q.chapter, q.topic, ok)
+    STORE.record_answer(uid, None, q.id, q.section, q.topic, ok)
     # Any answered question counts as practising today. Crediting the streak only at
     # the end of a session meant a user who answered twenty questions and quit was
     # told that evening their streak was "on the line".
@@ -231,8 +232,11 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await _send(update, ui.help_text(len(BANK.tests)), K([[B("🏠 Menu", callback_data="menu")]]),
-                edit=False)
+    await _send(update, _help_text(), K([[B("🏠 Menu", callback_data="menu")]]), edit=False)
+
+
+def _help_text() -> str:
+    return ui.help_text(len(BANK.tests), BANK.test_size, bool(BANK.topics))
 
 
 async def cmd_test(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -243,7 +247,7 @@ async def cmd_test(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     else:
         best = STORE.best_per_test(update.effective_user.id)
         text, kb = ui.tests_grid(0, best, _settings(update.effective_user.id)["timed"],
-                                 len(BANK.tests))
+                                 len(BANK.tests), BANK.test_size)
         await _send(update, text, kb, edit=False)
 
 
@@ -262,7 +266,7 @@ async def cmd_quick(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def cmd_daily(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     _user(update)
     day = today().isoformat()
-    rng = random.Random(f"lituk-daily-{day}")
+    rng = random.Random(f"daily-{day}")
     qs = BANK.sample(DAILY_CHALLENGE_SIZE, rng=rng)
     await start_session(update, context, mode="daily", ref=day, question_ids=[q.id for q in qs])
 
@@ -288,18 +292,19 @@ async def cmd_progress(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     uid = update.effective_user.id
     stats = STORE.overall_stats(uid)
     if BANK.topics:
-        # Topic labels in the bank are just chapter names for most questions, so the
-        # weakest-topics list is built from the fact cards instead.
+        # With fact cards loaded, the weakest-topics list comes from the cards, which
+        # group questions more usefully than free-text topic labels.
         m = _mastery(uid)
         weak = [{"topic": t.title, "c": m[t.id][0], "n": m[t.id][1]}
                 for t in _weakest(m, n=5)]
     else:
         weak = STORE.weak_topics(uid)
     text, kb = ui.render_progress(
-        stats, STORE.get_user(uid), STORE.best_per_test(uid), STORE.chapter_accuracy(uid),
+        stats, STORE.get_user(uid), STORE.best_per_test(uid), STORE.section_accuracy(uid),
         weak, STORE.recent_attempts(uid), STORE.rank_of(uid),
         STORE.mistake_count(uid), len(BANK.questions), len(BANK.tests),
         live_streak(STORE.get_user(uid)), {t.id: t.title for t in BANK.topics.values()},
+        {sid: s.name for sid, s in BANK.sections.items()},
     )
     await _send(update, text, kb)
 
@@ -326,7 +331,8 @@ async def cmd_settings(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Bank diagnostics — useful when adding questions."""
     st = BANK.stats()
-    per = "\n".join(f"  Ch{c} {CHAPTERS[c][:34]}: {n}" for c, n in st["per_chapter"].items())
+    per = "\n".join(f"  {ui.esc(BANK.section_name(s)[:34])}: {n}"
+                    for s, n in st["per_section"].items())
     await _send(update, f"<b>Question bank</b>\nTotal: {st['total']}\nTopics: {st['topics']}\n{per}\n"
                         f"Tests built: {len(BANK.tests)}", edit=False)
 
@@ -343,12 +349,11 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         context.user_data.pop("session", None)
         return await show_menu(update, context)
     if data == "help":
-        return await _send(update, ui.help_text(len(BANK.tests)),
-                           K([[B("🏠 Menu", callback_data="menu")]]))
+        return await _send(update, _help_text(), K([[B("🏠 Menu", callback_data="menu")]]))
     if data.startswith("tests:"):
         best = STORE.best_per_test(uid)
         text, kb = ui.tests_grid(int(data.split(":")[1]), best, _settings(uid)["timed"],
-                                 len(BANK.tests))
+                                 len(BANK.tests), BANK.test_size)
         return await _send(update, text, kb)
     if data.startswith("t:"):
         arg = data.split(":")[1]
@@ -360,16 +365,17 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return await cmd_daily(update, context)
     if data == "mist":
         return await cmd_mistakes(update, context)
-    if data == "chap":
-        acc = {r["chapter"]: (r["n"], r["c"]) for r in STORE.chapter_accuracy(uid)}
-        counts = {c: len(v) for c, v in BANK.by_chapter.items()}
-        text, kb = ui.chapters_menu(acc, counts)
+    if data == "sec":
+        acc = {r["section"]: (r["n"], r["c"]) for r in STORE.section_accuracy(uid)}
+        counts = {s: len(v) for s, v in BANK.by_section.items()}
+        text, kb = ui.sections_menu(list(BANK.sections.values()), acc, counts)
         return await _send(update, text, kb)
-    if data.startswith("chap:"):
-        c = int(data.split(":")[1])
-        qs = BANK.sample(15, chapter=c)
-        return await start_session(update, context, mode="chapter", ref=str(c),
-                                   question_ids=[x.id for x in qs])
+    if data.startswith("sec:"):
+        sid = data.split(":", 1)[1]
+        qs = BANK.sample(SECTION_RUN_SIZE, section=sid)
+        return await start_session(update, context, mode="section", ref=sid,
+                                   question_ids=[x.id for x in qs],
+                                   label=BANK.section_name(sid))
     if data == "cards":
         return await cmd_cards(update, context)
     if data.startswith("cat:"):

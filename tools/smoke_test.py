@@ -21,10 +21,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from telegram import InlineKeyboardMarkup
 
 from bot import ui
-from bot.config import NUM_TESTS, PASS_MARK, QUESTIONS_PER_TEST
+from bot.config import NUM_TESTS, PASS_MARK
 from bot.content import Bank
 from bot.db import Store
-from bot.gamification import ACHIEVEMENTS, check_achievements, xp_for_attempt
+from bot.gamification import (ACHIEVEMENTS, add_section_achievements, check_achievements,
+                              xp_for_attempt)
 from bot.quiz import Session
 
 ALLOWED_TAGS = {"b", "i", "u", "s", "a", "code", "pre", "blockquote", "tg-spoiler", "em", "strong"}
@@ -79,12 +80,14 @@ def verify_screen(name: str, text: str, kb) -> None:
 
 def main() -> int:
     bank = Bank()
-    print(f"Bank: {len(bank.questions)} questions, {len(bank.tests)} tests")
+    add_section_achievements(bank.sections.values())
+    print(f"Bank: {len(bank.questions)} questions in {len(bank.sections)} sections, "
+          f"{len(bank.tests)} tests of {bank.test_size}")
 
     # ---- every test is the right length and free of internal repeats
     for n, ids in bank.tests.items():
-        check(len(ids) == QUESTIONS_PER_TEST,
-              f"Test {n} has {len(ids)} questions, expected {QUESTIONS_PER_TEST}")
+        check(len(ids) == bank.test_size,
+              f"Test {n} has {len(ids)} questions, expected {bank.test_size}")
         check(len(set(ids)) == len(ids), f"Test {n} repeats a question")
         check(all(i in bank.questions for i in ids), f"Test {n} references a missing question")
     check(sorted(bank.tests) == list(range(1, len(bank.tests) + 1)), "Test numbers have gaps")
@@ -142,7 +145,7 @@ def main() -> int:
                     chosen = [q.answer[0], next(i for i in range(len(q.options))
                                                 if i not in q.answer)]
                 ok = s.grade(q, list(chosen))
-                store.record_answer(uid, None, q.id, q.chapter, q.topic, ok)
+                store.record_answer(uid, None, q.id, q.section, q.topic, ok)
                 s.advance()
 
             passed = s.passed(PASS_MARK)
@@ -175,17 +178,19 @@ def main() -> int:
             target = mids[0]
             q = bank.get(target)
             before_n = store.mistake_count(uid)
-            store.record_answer(uid, None, target, q.chapter, q.topic, True)
+            store.record_answer(uid, None, target, q.section, q.topic, True)
             check(store.mistake_count(uid) == before_n,
                   "one correct answer retired a mistake; it should take two")
-            store.record_answer(uid, None, target, q.chapter, q.topic, True)
+            store.record_answer(uid, None, target, q.section, q.topic, True)
             check(store.mistake_count(uid) == before_n - 1,
                   "two correct answers did not retire the mistake")
 
         # ---- remaining screens
         stats = store.overall_stats(uid)
         verify_screen("menu", *ui.main_menu("Tester", 1234, 3, 5, stats["tests_passed"], False,
-                                            n_tests))
+                                            n_tests, bank.test_size, False))
+        verify_screen("menu with cards", *ui.main_menu("Tester", 0, 0, 0, 0, True, n_tests,
+                                                       bank.test_size, True))
         for page in range(-(-n_tests // ui.TESTS_PER_PAGE)):
             text, kb = ui.tests_grid(page, store.best_per_test(uid), page % 2 == 0, n_tests)
             verify_screen(f"tests page {page}", text, kb)
@@ -194,13 +199,16 @@ def main() -> int:
             check(shown == list(range(page * ui.TESTS_PER_PAGE + 1,
                                       min(n_tests, (page + 1) * ui.TESTS_PER_PAGE) + 1)),
                   f"tests page {page} shows the wrong test buttons")
-        verify_screen("chapters", *ui.chapters_menu(
-            {r["chapter"]: (r["n"], r["c"]) for r in store.chapter_accuracy(uid)},
-            {c: len(v) for c, v in bank.by_chapter.items()}))
+        verify_screen("sections", *ui.sections_menu(
+            list(bank.sections.values()),
+            {r["section"]: (r["n"], r["c"]) for r in store.section_accuracy(uid)},
+            {s: len(v) for s, v in bank.by_section.items()}))
+        names = {sid: s.name for sid, s in bank.sections.items()}
+        store.finish_attempt(uid, "section", next(iter(names)), 8, 10, True, 60)
         verify_screen("progress", *ui.render_progress(
-            stats, store.get_user(uid), store.best_per_test(uid), store.chapter_accuracy(uid),
+            stats, store.get_user(uid), store.best_per_test(uid), store.section_accuracy(uid),
             store.weak_topics(uid), store.recent_attempts(uid), store.rank_of(uid),
-            store.mistake_count(uid), len(bank.questions), n_tests, 3))
+            store.mistake_count(uid), len(bank.questions), n_tests, 3, None, names))
         verify_screen("achievements all locked", *ui.render_achievements(set()))
         verify_screen("achievements all earned", *ui.render_achievements(set(ACHIEVEMENTS)))
         verify_screen("leaderboard", *ui.render_leaderboard(store.leaderboard(), uid,
@@ -214,7 +222,8 @@ def main() -> int:
         for args in ((7, 7, 1, True), (0, 7, 2, True), (0, 1, 2, True), (0, 7, 14, True),
                      (0, 0, 1, False)):
             verify_screen(f"reminder {args}", *ui.render_reminder(*args[:3], practised_before=args[3]))
-        verify_screen("help", ui.help_text(n_tests), None)
+        verify_screen("help", ui.help_text(n_tests, bank.test_size), None)
+        verify_screen("help with cards", ui.help_text(n_tests, bank.test_size, True), None)
         wrongs = bank.by_ids(list(bank.questions)[:3])
         for i in range(len(wrongs)):
             verify_screen(f"review {i}", *ui.render_review(wrongs, i))

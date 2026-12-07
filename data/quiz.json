@@ -1,0 +1,32 @@
+{
+  "name": "General Knowledge Quiz",
+  "tagline": "learn something new every day and climb the leaderboard.",
+
+  "sections": [
+    {"id": "science",   "name": "Science",           "icon": "🔬"},
+    {"id": "geography", "name": "Geography",         "icon": "🌍"},
+    {"id": "history",   "name": "History",           "icon": "🏛"},
+    {"id": "arts",      "name": "Arts & Literature", "icon": "🎨"},
+    {"id": "sport",     "name": "Sport & Games",     "icon": "⚽"}
+  ],
+
+  "test": {
+    "questions": 20,
+    "pass_mark": 0.75,
+    "time_limit_min": 20,
+    "min_tests": 20
+  },
+
+  "timezone": "UTC",
+  "reminder_hour": 19,
+
+  "ranks": [
+    {"xp": 0,     "title": "🌱 Newcomer"},
+    {"xp": 500,   "title": "🧭 Explorer"},
+    {"xp": 1500,  "title": "📘 Learner"},
+    {"xp": 3500,  "title": "🎯 Achiever"},
+    {"xp": 6500,  "title": "🎓 Scholar"},
+    {"xp": 11000, "title": "🏅 Expert"},
+    {"xp": 18000, "title": "👑 Master"}
+  ]
+}

@@ -11,8 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from bot.config import CHAPTERS, NUM_TESTS, QUESTIONS_PER_TEST
-from bot.content import CHAPTER_MIX, Bank
+from bot.config import NUM_TESTS, SECTIONS
+from bot.content import Bank
 
 
 def check_topics(bank: Bank) -> list[str]:
@@ -77,14 +77,16 @@ def main() -> int:
         return 1
 
     problems: list[str] = []
+    warnings: list[str] = []
     seen_text: dict[str, str] = {}
+    no_explanation = 0
     for q in bank.questions.values():
         if len(q.options) < 2:
             problems.append(f"{q.id}: fewer than 2 options")
         if len(set(q.options)) != len(q.options):
             problems.append(f"{q.id}: duplicate option text")
         if not q.explanation.strip():
-            problems.append(f"{q.id}: empty explanation")
+            no_explanation += 1
         if len(q.question) > 400:
             problems.append(f"{q.id}: question is very long ({len(q.question)} chars)")
         for o in q.options:
@@ -101,19 +103,30 @@ def main() -> int:
         if q.type == "pair" and len(q.options) != 2:
             problems.append(f"{q.id}: pair must have exactly 2 statements")
 
+    if no_explanation:
+        warnings.append(f"{no_explanation} question(s) have no explanation; one sentence on "
+                        "why the answer is right makes the bot far more useful")
+
     st = bank.stats()
-    print(f"Questions: {st['total']}   Topics: {st['topics']}")
-    print(f"Per chapter (have / wanted for {NUM_TESTS} non-repeating tests):")
-    for c, name in CHAPTERS.items():
-        have = st["per_chapter"].get(c, 0)
-        want = CHAPTER_MIX[c] * NUM_TESTS
+    print(f"Questions: {st['total']}   Sections: {len(bank.sections)}   Topics: {st['topics']}")
+    print(f"Each test: {bank.test_size} questions. Per section "
+          f"(have / wanted for {NUM_TESTS} non-repeating tests):")
+    for sid, sec in bank.sections.items():
+        have = st["per_section"].get(sid, 0)
+        quota = bank.mix.get(sid, 0)
+        want = quota * NUM_TESTS
         flag = "✅" if have >= want else ("⚠️ " if have else "❌")
-        print(f"  {flag} Ch{c} {name[:38]:<38} {have:>4} / {want}")
+        print(f"  {flag} {sec.icon} {sec.name[:32]:<32} {quota:>2} per test  {have:>4} / {want}")
+        if sid in SECTIONS and not have:
+            warnings.append(f"section '{sid}' is declared in quiz.json but has no questions")
+        if sid not in SECTIONS:
+            warnings.append(f"section '{sid}' is not declared in quiz.json, so it is shown as "
+                            f"'{sec.name}' with the default icon")
 
     # how much a single test repeats
     reps = [len(v) - len(set(v)) for v in bank.tests.values()]
     dup_across = collections.Counter(q for v in bank.tests.values() for q in v)
-    print(f"\nTests built: {len(bank.tests)} × {QUESTIONS_PER_TEST} questions")
+    print(f"\nTests built: {len(bank.tests)} × {bank.test_size} questions")
     print(f"Repeats within a single test: {max(reps) if reps else 0} (should be 0)")
     print(f"Most-reused question appears in {max(dup_across.values())} tests")
     uncovered = set(bank.questions) - set(dup_across)
@@ -122,13 +135,17 @@ def main() -> int:
         problems.append(f"{len(uncovered)} questions are in no test - "
                         f"delete data/tests.json and run this again to redeal")
     for n, ids in bank.tests.items():
-        if len(ids) != QUESTIONS_PER_TEST:
+        if len(ids) != bank.test_size:
             problems.append(f"Test {n} has {len(ids)} questions")
 
     # ---- fact cards (data/topics.json + data/topic_map.json)
     if bank.topics:
         problems += check_topics(bank)
 
+    if warnings:
+        print(f"\n⚠️  {len(warnings)} warning(s):")
+        for w in warnings:
+            print("  -", w)
     if problems:
         print(f"\n❌ {len(problems)} problem(s):")
         for p in problems[:40]:

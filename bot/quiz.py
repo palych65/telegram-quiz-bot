@@ -9,7 +9,7 @@ from .content import Question
 MODE_LABEL = {
     "test": "Practice Test",
     "quick": "Quick Test",
-    "chapter": "Chapter Practice",
+    "section": "Section Practice",
     "mistakes": "Mistake Drill",
     "daily": "Daily Challenge",
     "topic": "Topic Practice",
@@ -33,7 +33,7 @@ class Session:
     message_id: int | None = None
     # Plain defaults (no default_factory) so sessions pickled before these fields existed
     # still load: a missing attribute falls back to the class-level default.
-    label: str | None = None                 # topic title for topic runs
+    label: str | None = None                 # card or section title for those runs
     last_chosen: list[int] | None = None     # to redraw feedback after a detour to a card
 
     @property
@@ -87,8 +87,8 @@ class Session:
         base = MODE_LABEL.get(self.mode, "Practice")
         if self.mode == "test":
             return f"📝 Practice Test {self.ref}"
-        if self.mode == "chapter":
-            return f"📚 Chapter {self.ref}"
+        if self.mode == "section":
+            return f"📚 {self.label or 'Section Practice'}"
         if self.mode == "daily":
             return "🎯 Daily Challenge"
         if self.mode == "mistakes":

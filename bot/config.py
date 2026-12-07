@@ -1,18 +1,27 @@
-"""Configuration for the Life in the UK practice bot."""
+"""Configuration for the quiz bot.
+
+Everything about *what* is being learned lives in data/quiz.json: the bot's name, the
+sections of the question bank, the practice-test format, ranks and timezone. Everything
+here is either read from that file or is a tuning value for the game itself.
+"""
 from __future__ import annotations
 
+import json
 import os
+from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
+QUIZ_FILE = DATA_DIR / "quiz.json"             # name, sections, test format, ranks
 QUESTIONS_DIR = DATA_DIR / "questions"
 TESTS_FILE = DATA_DIR / "tests.json"
 TOPICS_FILE = DATA_DIR / "topics.json"         # fact cards: categories, topics, card pages
 TOPIC_MAP_FILE = DATA_DIR / "topic_map.json"   # question id -> topic ids, best card first
-DB_PATH = Path(os.getenv("LITUK_DB", ROOT / "lituk.sqlite3"))
+DB_PATH = Path(os.getenv("QUIZBOT_DB", ROOT / "quizbot.sqlite3"))
 PERSISTENCE_PATH = ROOT / ".bot_state.pickle"
+
 
 def _load_dotenv() -> None:
     """Read a .env file next to the project, without needing an extra dependency."""
@@ -31,17 +40,48 @@ _load_dotenv()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN", "")
 
-# Real exam parameters (Life in the UK Test, 3rd edition handbook).
-QUESTIONS_PER_TEST = 24
-PASS_MARK = 0.75                      # 18 out of 24
-TIME_LIMIT_MIN = 45
+
+# ------------------------------------------------------------------ quiz.json
+@dataclass(frozen=True, slots=True)
+class Section:
+    """One part of the question bank: a subject, a chapter, a module, a level..."""
+    id: str
+    name: str
+    icon: str = "📚"
+    weight: float | None = None    # share of each test; unset everywhere = by bank size
+
+
+def _load_quiz() -> dict:
+    if not QUIZ_FILE.exists():
+        return {}
+    return json.loads(QUIZ_FILE.read_text(encoding="utf-8"))
+
+
+QUIZ = _load_quiz()
+_TEST = QUIZ.get("test", {})
+
+QUIZ_NAME: str = QUIZ.get("name", "Quiz Bot")
+QUIZ_TAGLINE: str = QUIZ.get("tagline", "Learn, practise and climb the leaderboard.")
+# Sections declared in quiz.json, in display order. A question naming a section that is
+# not declared still loads: the bank adds it with its id as the name.
+SECTIONS: dict[str, Section] = {
+    s["id"]: Section(s["id"], s.get("name", s["id"]), s.get("icon", "📚"), s.get("weight"))
+    for s in QUIZ.get("sections", [])
+}
+DEFAULT_SECTION = "general"            # for questions that name no section
+
+# Practice-test format
+QUESTIONS_PER_TEST: int = int(_TEST.get("questions", 20))
+PASS_MARK: float = float(_TEST.get("pass_mark", 0.75))
+TIME_LIMIT_MIN: int = int(_TEST.get("time_limit_min", 20))
 # Minimum number of fixed practice tests dealt from the bank. A big bank gets more, so
 # every question lands in at least one test. The live count is len(bank.tests).
-NUM_TESTS = 40
+NUM_TESTS: int = int(_TEST.get("min_tests", 20))
 
 QUICK_TEST_SIZE = 10
 DAILY_CHALLENGE_SIZE = 10
 MISTAKE_DRILL_SIZE = 15
+SECTION_RUN_SIZE = 15                 # questions per "by section" run
 TOPIC_RUN_SIZE = 20                   # questions per fact-card practice run
 
 # Gamification
@@ -54,29 +94,25 @@ XP_DAILY_CHALLENGE = 60
 XP_STREAK_STEP = 5                    # xp per day of streak, capped
 XP_STREAK_CAP = 50
 
-# Days, streaks and the reminder all run on UK time: the audience is sitting a UK exam,
-# and a UTC day split a London evening session at 00:00/01:00 in summer.
-TZ = ZoneInfo("Europe/London")
-REMINDER_HOUR = 19                    # local time
+# Days, streaks and the reminder all run on the group's local time, so an evening
+# session is not split in two at midnight UTC.
+TZ = ZoneInfo(QUIZ.get("timezone", "UTC"))
+REMINDER_HOUR: int = int(QUIZ.get("reminder_hour", 19))     # local time
 # Days since last practice on which a lapsed user still gets a nudge. Day 1 is the
 # "streak ends tonight" warning; after the last entry the bot stops writing.
 REMINDER_DAYS = (1, 2, 3, 7, 14, 30)
 SNOOZE_OPTIONS = (1, 3, 7)            # days, offered on the reminder and in settings
 
-LEVELS = [
+_DEFAULT_RANKS = [
     (0,     "🌱 Newcomer"),
-    (500,   "🧭 Visitor"),
-    (1500,  "🏠 Settler"),
-    (3500,  "📘 Resident"),
-    (6500,  "🎓 Scholar of Britain"),
-    (11000, "🇬🇧 Citizen"),
-    (18000, "👑 Ambassador"),
+    (500,   "🧭 Explorer"),
+    (1500,  "📘 Learner"),
+    (3500,  "🎯 Achiever"),
+    (6500,  "🎓 Scholar"),
+    (11000, "🏅 Expert"),
+    (18000, "👑 Master"),
 ]
-
-CHAPTERS = {
-    1: "The values and principles of the UK",
-    2: "What is the UK?",
-    3: "A long and illustrious history",
-    4: "A modern, thriving society",
-    5: "The UK government, the law and your role",
-}
+LEVELS: list[tuple[int, str]] = (
+    sorted((int(r["xp"]), r["title"]) for r in QUIZ["ranks"]) if QUIZ.get("ranks")
+    else _DEFAULT_RANKS
+)

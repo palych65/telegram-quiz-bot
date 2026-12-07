@@ -1,6 +1,6 @@
 #!/bin/bash
 # Is the bot alive, and what has it been doing?
-LABEL="com.lituk.bot"
+LABEL="com.quizbot.telegram"
 APP="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 line=$(launchctl list | awk -v l="$LABEL" '$3==l {print}')

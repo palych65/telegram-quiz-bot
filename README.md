@@ -1,46 +1,50 @@
-# Life in the UK Test Practice Bot for Telegram
+# Telegram Quiz Bot: learn any topic, compete on a leaderboard
 
-An open-source **Telegram quiz bot for Life in the UK Test practice**. Learners take
-full-length **mock exams** in the real format (**24 questions, 45 minutes, 18/24 to pass**)
-and get instant feedback with an explanation after every answer. A personal mistake bank,
-daily streaks, XP, achievements and a leaderboard keep them practising until they are ready
-for the **British citizenship** or **ILR (Indefinite Leave to Remain / settlement)** test.
+A self-hosted, open-source **Telegram quiz bot** that turns any question bank into a
+**gamified learning game** for a class, study group, team or club. Load your own
+multiple-choice questions on any subject, and everyone who uses the bot gets practice
+tests, instant explanations, a personal mistake bank and daily challenges, while **XP,
+streaks, achievements and a shared leaderboard** keep the group competing.
 
-**Bring your own question bank.** The repository ships with 31 sample questions so the bot
-runs straight after cloning. Drop your own questions in as JSON, or import them from CSV,
-TSV or JSONL with the included importer. Written in Python with
-[python-telegram-bot](https://python-telegram-bot.org/) and SQLite. No server or web
-hosting needed: it runs on any machine that can reach Telegram.
+Use it for **exam prep and revision**, **classroom quizzes**, **employee training and
+onboarding**, **language vocabulary**, **certification practice**, **driving-theory or
+citizenship-test practice**, or a **trivia league** among friends. Written in Python with
+[python-telegram-bot](https://python-telegram-bot.org/) and SQLite: no web server, no
+database server, runs on a laptop, a Raspberry Pi or a small VPS.
+
+The repository ships with 40 sample general-knowledge questions so it runs straight after
+cloning. Replace them with your own as JSON, or import CSV, TSV or JSONL.
 
 ---
 
 ## Features
 
-**Study modes**
+**Learn**
 
 | | |
 |---|---|
-| 📝 **Practice tests** | Fixed full-length mock exams of 24 questions, dealt from your bank and weighted by handbook chapter. Test 7 is always the same Test 7, so scores are comparable over time. The grid shows ✅ passed / ❌ attempted. |
+| 📝 **Practice tests** | Fixed tests dealt from your bank across every section. Test 7 is always the same Test 7, so scores are comparable over time and across the group. Optional countdown timer. |
 | ⚡ **Quick test** | 10 random questions. |
-| 📚 **By chapter** | Drill one of the five handbook chapters, 15 questions a run. |
-| 🎯 **Daily challenge** | 10 questions, the same set for everyone that day. |
-| 🔁 **Mistakes** | Every wrong answer lands in a personal mistake bank. Answer it right **twice** and it retires. |
-| 📇 **Fact cards** *(optional)* | Revision cards grouped by theme, each with its own practice run. Hidden until you add `data/topics.json` (format below). |
+| 📚 **By section** | Drill one section (subject, chapter, module…) at a time. |
+| 🎯 **Daily challenge** | 10 questions, the same set for everyone that day, so the group can compare. |
+| 🔁 **Mistake bank** | Every wrong answer is saved. Answer it right **twice** and it retires. |
+| 💡 **Explanations** | After each answer: ✅/❌, the correct option and why it is right. |
+| 📇 **Fact cards** *(optional)* | Revision cards with a practice run each. Hidden until you add them. |
 
-**During a test**: progress bar, question counter, an optional 45-minute exam timer, and
-after each answer ✅/❌, the correct option and an explanation of why it is right.
+**Compete**
 
-**At the end**: score, percentage, PASS/NOT PASSED against the 75% pass mark, time taken,
-XP earned, new achievements, then buttons to review mistakes, retry or go to the next test.
+- **XP** for every answer, with bonuses for passing, perfect scores, new tests, the daily
+  challenge and streaks.
+- **🏆 Leaderboard** of everyone using the bot, by XP, with live streaks.
+- **Ranks** (🌱 Newcomer → 👑 Master, renameable) and **achievements**, including one
+  "expert" badge per section of your bank.
+- **🔥 Daily streaks** with an evening reminder and 😴 snooze buttons.
+- **📊 Progress**: tests passed, accuracy overall and per section, weakest topics, recent
+  attempts.
 
-**Gamification**
-
-- **XP** for every answer, with bonuses for passing, a perfect score, first attempts,
-  the daily challenge and your streak.
-- **7 ranks** from 🌱 Newcomer to 👑 Ambassador.
-- **🔥 Daily streak** with an evening reminder (19:00 UK time) and 😴 snooze buttons.
-- **25 achievements**, a **🏆 leaderboard** by XP, and a **📊 progress** screen with
-  per-chapter accuracy and weakest topics.
+Question types: pick one, pick two (or several), true/false, and "which of two statements
+is correct". Every player uses the bot in a private chat; the leaderboard, daily challenge
+and fixed tests are what the group shares.
 
 **Commands**: `/start` `/test 7` `/quick` `/daily` `/mistakes` `/progress` `/leaderboard`
 `/achievements` `/settings` `/help`
@@ -53,8 +57,8 @@ XP earned, new achievements, then buttons to review mistakes, retry or go to the
 2. Clone and install (Python 3.10+):
 
    ```bash
-   git clone https://github.com/palych65/life-in-the-uk-test-telegram-bot.git
-   cd life-in-the-uk-test-telegram-bot
+   git clone https://github.com/palych65/telegram-quiz-bot.git
+   cd telegram-quiz-bot
    python3 -m venv .venv
    .venv/bin/pip install -r requirements.txt
    cp .env.example .env      # then paste your token into BOT_TOKEN
@@ -67,133 +71,170 @@ XP earned, new achievements, then buttons to review mistakes, retry or go to the
    .venv/bin/python -m bot.main
    ```
 
-Open your bot in Telegram and send `/start`.
+Open your bot in Telegram, send `/start`, and share its link with your group.
 
 ---
 
-## Add your own questions
+## Make it yours
 
-Every `.json` file in [`data/questions/`](data/questions/) is loaded at start-up and merged
-into one bank. Each question looks like this:
+### 1. Name it and set the format: `data/quiz.json`
 
 ```json
 {
-  "id": "c3-014",
-  "chapter": 3,
-  "topic": "The Norman Conquest",
-  "type": "single",
-  "question": "In which year did the Battle of Hastings take place?",
-  "options": ["1066", "1215", "1415", "1666"],
-  "answer": 0,
-  "explanation": "William of Normandy defeated Harold at Hastings in 1066."
+  "name": "Biology Revision",
+  "tagline": "a few questions a day until the exam.",
+  "sections": [
+    {"id": "cells",     "name": "Cells",     "icon": "🧫"},
+    {"id": "genetics",  "name": "Genetics",  "icon": "🧬"},
+    {"id": "ecology",   "name": "Ecology",   "icon": "🌿"}
+  ],
+  "test": {"questions": 20, "pass_mark": 0.75, "time_limit_min": 20, "min_tests": 20},
+  "timezone": "Europe/London",
+  "reminder_hour": 19,
+  "ranks": [{"xp": 0, "title": "🌱 Seedling"}, {"xp": 1000, "title": "🌳 Oak"}]
 }
 ```
 
-Types are `single` (pick one), `multi2` (pick two), `truefalse` and `pair` (which of two
-statements is correct). `chapter` is 1–5, matching the five chapters of the official
-handbook. The full format is in [`data/questions/SCHEMA.md`](data/questions/SCHEMA.md).
+| Key | What it does |
+|---|---|
+| `name`, `tagline` | Shown on the main menu and help screen. |
+| `sections` | The parts of your bank, in menu order: `id` (used in questions), display `name`, `icon`, and an optional `weight` for each one's share of a test. |
+| `test` | Questions per practice test, pass mark (0–1), time limit in minutes, minimum number of tests. |
+| `timezone`, `reminder_hour` | When days and streaks roll over, and when the evening reminder goes out ([tz names](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones)). |
+| `ranks` | Optional XP thresholds and titles; leave out for the defaults. |
 
-When your questions are in, delete `data/questions/sample.json` and run:
+Every key is optional. Restart the bot after editing.
+
+### 2. Add your questions: `data/questions/*.json`
+
+Every `.json` file in [`data/questions/`](data/questions/) is loaded and merged:
+
+```json
+{
+  "id": "gen-014",
+  "section": "genetics",
+  "topic": "DNA",
+  "question": "Which base pairs with adenine in DNA?",
+  "options": ["Cytosine", "Guanine", "Thymine", "Uracil"],
+  "answer": 2,
+  "explanation": "In DNA, adenine pairs with thymine and cytosine with guanine. Uracil replaces thymine in RNA."
+}
+```
+
+`answer` counts from 0. For pick-two questions use `"type": "multi2"` and a list,
+`"answer": [0, 2]`. The full format, including true/false and two-statement questions, is in
+[`data/questions/SCHEMA.md`](data/questions/SCHEMA.md).
+
+When your questions are in, delete `data/questions/sample.json` and check the bank:
 
 ```bash
 .venv/bin/python tools/validate.py
 ```
 
-### Importing from CSV, TSV, JSONL or another JSON shape
-
-The importer normalises most exports without editing:
+### Importing from CSV, TSV, JSONL or a spreadsheet export
 
 ```bash
-.venv/bin/python tools/import_questions.py yourfile.csv --dry-run
-.venv/bin/python tools/import_questions.py yourfile.csv --split-by-chapter
+.venv/bin/python tools/import_questions.py questions.csv --dry-run
+.venv/bin/python tools/import_questions.py questions.csv
 .venv/bin/python tools/validate.py
 ```
 
-It matches field names loosely (`question`/`q`/`text`, `options`/`choices`/`option_a…d`,
-`answer`/`correct`/`key`, `explanation`/`why`/`rationale`, plus `chapter` and `topic`).
-Answers can be a letter, an index or the answer text itself, and the question type is
-inferred. `--dry-run` prints the first few questions with the correct answer marked:
-**check those before importing for real.**
+The importer matches column names loosely: `question`/`q`/`text`; options as
+`options`/`choices` or one column each (`A`…`D`, `option_a`…); `answer`/`correct`/`key`;
+`explanation`/`why`/`rationale`; `section`/`category`/`subject`; `topic`/`tag`. Answers can
+be a letter, an index or the answer text, and the question type is inferred. A category
+such as "Science & Nature" becomes the section id `science-nature`.
 
-If a file gives answers as bare numbers and nothing shows whether they count from 0 or
-from 1, the importer stops and asks for `--index-base` rather than guessing, since a wrong
-guess would silently teach wrong answers.
+`--dry-run` prints the first few questions with the correct answer marked: **check those
+before importing for real.** If answers are bare numbers and nothing shows whether they
+count from 0 or 1, the importer stops and asks for `--index-base` rather than guessing.
 
-Other flags: `--chapter N` and `--topic "..."` fill in rows that lack them, `--out NAME.json`
-names the output file, `--prefix` sets the id prefix.
+Other flags: `--section ID` and `--topic "..."` fill in rows that lack them,
+`--split-by-section` writes one file per section, `--out NAME.json` names the output,
+`--prefix` sets the id prefix.
 
 ### How many questions?
 
-Any number works. With fewer than ~960 questions, questions repeat across tests (never
-within one); with more, the bot deals extra tests so every question appears in at least
-one. Tests are saved to `data/tests.json` and redealt automatically when the bank changes.
+Any number works. Each test draws from every section in proportion to its size (or its
+`weight`). With a small bank, questions repeat across tests but never within one; with a
+big one, the bot deals extra tests so every question is in at least one. Tests are saved
+to `data/tests.json` and redealt automatically when the bank changes.
 
 ---
 
 ## Fact cards (optional)
 
-Add `data/topics.json` to switch on the 📇 Fact cards menu:
+Add `data/topics.json` to switch on a 📇 Fact cards menu of revision notes:
 
 ```json
 {
-  "categories": [{"id": "uk", "icon": "🇬🇧", "title": "The UK and its nations"}],
+  "categories": [{"id": "bio", "icon": "🧬", "title": "Biology"}],
   "topics": [{
-    "id": "saints", "cat": "uk", "icon": "✝️", "title": "Patron saints",
-    "pages": ["<b>England</b>: St George, 23 April\n<b>Scotland</b>: St Andrew, 30 November"]
+    "id": "bases", "cat": "bio", "icon": "🔗", "title": "DNA base pairs",
+    "pages": ["<b>A</b> pairs with <b>T</b>\n<b>C</b> pairs with <b>G</b>\n<i>In RNA, U replaces T.</i>"]
   }]
 }
 ```
 
 Pages are Telegram HTML (`<b>`, `<i>`, `<u>` only; write `&amp;` for `&`), one message per
-page, under about 1,500 characters. Pair it with `data/topic_map.json`, which maps
-question ids to card ids, best card first. That drives each card's practice run and the 📇
-button shown after an answer:
+page, under about 1,500 characters. Pair it with `data/topic_map.json`, mapping question
+ids to card ids (best card first), to give each card a practice run and a 📇 button after
+each answer:
 
 ```json
-{ "c3-014": ["saints"] }
+{ "gen-014": ["bases"] }
 ```
 
-`tools/validate.py` checks the markup and the ids, and expects every card to have at least
-one question and at least 95% of questions to sit on a card.
+`tools/validate.py` checks the markup and ids, and expects every card to have at least one
+question and at least 95% of questions to sit on a card.
+
+---
+
+## Running it 24/7
+
+**Linux (systemd)**: save as `/etc/systemd/system/quizbot.service`, adjust the paths and
+user, then `sudo systemctl enable --now quizbot`:
+
+```ini
+[Unit]
+Description=Telegram quiz bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=quizbot
+WorkingDirectory=/opt/telegram-quiz-bot
+ExecStart=/opt/telegram-quiz-bot/.venv/bin/python -m bot.main
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+**macOS (launchd)**: `deploy/install.sh` installs a user agent (`com.quizbot.telegram`) that
+starts at login and restarts within 30 seconds after a crash. `deploy/status.sh` checks it,
+`deploy/uninstall.sh` removes it (the database stays). For unattended restarts after a power
+cut, turn on `pmset autorestart 1` and automatic login. Keep the project out of `~/Desktop`,
+`~/Documents` and `~/Downloads`, which macOS blocks for background agents; `install.sh`
+moves a project it finds there.
+
+Logs go to `logs/bot.log` (rotating at 5 MB). Player progress lives in `quizbot.sqlite3`
+(set `QUIZBOT_DB` to move it) and in-flight sessions in `.bot_state.pickle`. **Back up the
+SQLite file**; everything else regenerates.
 
 ---
 
 ## Checking your work
 
 ```bash
-.venv/bin/python tools/validate.py    # bank integrity, test coverage, fact cards
+.venv/bin/python tools/validate.py    # bank integrity, sections, test coverage, fact cards
 .venv/bin/python tools/smoke_test.py  # full offline run-through, no token needed
 ```
 
 `smoke_test.py` plays three complete tests against a throwaway database and renders every
-screen the bot can produce, checking Telegram's HTML rules, the 4096-character message
+screen the bot can produce, checking Telegram's HTML rules, the 4,096-character message
 limit and the 64-byte callback-data limit.
-
----
-
-## Running it 24/7 on a Mac
-
-`deploy/install.sh` installs the bot as a launchd user agent (`com.lituk.bot`) that starts
-at login and restarts within 30 seconds if it crashes.
-
-| | |
-|---|---|
-| Install / reinstall | `deploy/install.sh` |
-| Check it | `deploy/status.sh` |
-| Stop | `launchctl unload ~/Library/LaunchAgents/com.lituk.bot.plist` |
-| Start | `launchctl load -w ~/Library/LaunchAgents/com.lituk.bot.plist` |
-| Remove | `deploy/uninstall.sh` (leaves the database) |
-
-To survive a power cut unattended, also turn on `pmset autorestart 1` and automatic login,
-and set `sleep` to `0` so the Mac keeps polling. Keep the project out of `~/Desktop`,
-`~/Documents` and `~/Downloads`: macOS blocks background agents there, and
-`install.sh` moves a project it finds in one.
-
-On Linux, run `.venv/bin/python -m bot.main` under systemd, Docker or any process manager.
-
-Logs go to `logs/bot.log` (rotating at 5 MB). Per-user progress lives in `lituk.sqlite3`
-(set `LITUK_DB` to move it) and in-flight sessions in `.bot_state.pickle`. **Back up the
-SQLite file**; everything else regenerates.
 
 ---
 
@@ -205,33 +246,18 @@ bot/
   handlers.py      commands and callbacks
   ui.py            message and keyboard rendering (no logic)
   quiz.py          in-progress session state
-  content.py       bank loading and the fixed tests
+  content.py       bank loading, sections and the fixed tests
   gamification.py  XP, ranks, achievements
   db.py            SQLite: users, attempts, answers, mistakes, achievements
-  config.py        exam parameters, XP values, ranks
+  config.py        reads data/quiz.json; XP values and other tuning
+data/quiz.json     name, sections, test format, timezone, ranks
 data/questions/    your question bank: one or more JSON files
 tools/             import_questions.py, validate.py, smoke_test.py
-deploy/            launchd install, status and uninstall scripts
+deploy/            macOS launchd install, status and uninstall scripts
 ```
 
-Exam parameters (questions per test, pass mark, time limit), XP values, ranks and the
-reminder time are all in [`bot/config.py`](bot/config.py), so the bot can be adapted to
-other multiple-choice exams.
-
----
-
-## About the Life in the UK Test
-
-The Life in the UK Test is the computer-based test on British values, history, traditions
-and everyday life that most people must pass to apply for British citizenship
-(naturalisation) or Indefinite Leave to Remain. It has 24 multiple-choice questions, a
-45-minute time limit and a pass mark of 75% (18 correct). The questions are based on the
-official handbook, *Life in the United Kingdom: A Guide for New Residents* (3rd edition),
-which is the only authoritative source for the exam.
-
-This bot is an independent practice aid and is not affiliated with the Home Office or any
-official test provider. The sample questions were written for this repository from the
-handbook's syllabus.
+XP values, run sizes and the reminder back-off schedule are in
+[`bot/config.py`](bot/config.py).
 
 ## License
 

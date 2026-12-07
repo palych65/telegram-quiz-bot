@@ -24,8 +24,8 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS attempts (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id     INTEGER NOT NULL,
-    mode        TEXT NOT NULL,          -- test | quick | chapter | mistakes | daily
-    ref         TEXT,                   -- test number, chapter number, date...
+    mode        TEXT NOT NULL,          -- test | quick | section | topic | mistakes | daily
+    ref         TEXT,                   -- test number, section id, date...
     score       INTEGER NOT NULL,
     total       INTEGER NOT NULL,
     passed      INTEGER NOT NULL,
@@ -39,7 +39,7 @@ CREATE TABLE IF NOT EXISTS answers (
     user_id     INTEGER NOT NULL,
     attempt_id  INTEGER,
     question_id TEXT NOT NULL,
-    chapter     INTEGER,
+    section     TEXT,
     topic       TEXT,
     correct     INTEGER NOT NULL,
     answered_at TEXT NOT NULL
@@ -164,11 +164,11 @@ class Store:
 
     # ------------------------------------------------------------- attempts
     def record_answer(self, user_id: int, attempt_id: int | None, question_id: str,
-                      chapter: int | None, topic: str | None, correct: bool) -> None:
+                      section: str | None, topic: str | None, correct: bool) -> None:
         self.conn.execute(
-            "INSERT INTO answers (user_id, attempt_id, question_id, chapter, topic, correct, answered_at) "
+            "INSERT INTO answers (user_id, attempt_id, question_id, section, topic, correct, answered_at) "
             "VALUES (?,?,?,?,?,?,?)",
-            (user_id, attempt_id, question_id, chapter, topic, int(correct), _now()),
+            (user_id, attempt_id, question_id, section, topic, int(correct), _now()),
         )
         if correct:
             self.conn.execute(
@@ -263,10 +263,10 @@ class Store:
             "questions_answered": q["answered"], "questions_correct": q["correct"],
         }
 
-    def chapter_accuracy(self, user_id: int) -> list[sqlite3.Row]:
+    def section_accuracy(self, user_id: int) -> list[sqlite3.Row]:
         return self.conn.execute(
-            "SELECT chapter, COUNT(*) n, COALESCE(SUM(correct),0) c FROM answers "
-            "WHERE user_id=? AND chapter IS NOT NULL GROUP BY chapter ORDER BY chapter",
+            "SELECT section, COUNT(*) n, COALESCE(SUM(correct),0) c FROM answers "
+            "WHERE user_id=? AND section IS NOT NULL GROUP BY section ORDER BY section",
             (user_id,)
         ).fetchall()
 

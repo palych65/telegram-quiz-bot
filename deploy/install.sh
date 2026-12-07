@@ -4,8 +4,8 @@
 # if the Mac should bring the bot back unattended after a reboot or power cut.
 set -euo pipefail
 
-LABEL="com.lituk.bot"
-DEST="$HOME/Library/LitUKBot"
+LABEL="com.quizbot.telegram"
+DEST="$HOME/Library/QuizBot"
 AGENT_DIR="$HOME/Library/LaunchAgents"
 AGENT="$AGENT_DIR/$LABEL.plist"
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
