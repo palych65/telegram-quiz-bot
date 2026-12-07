@@ -17,6 +17,11 @@
     "min_tests": 20
   },
 
+  "group": {
+    "questions": 10,
+    "seconds": 20
+  },
+
   "timezone": "UTC",
   "reminder_hour": 19,
 

@@ -24,8 +24,8 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS attempts (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id     INTEGER NOT NULL,
-    mode        TEXT NOT NULL,          -- test | quick | section | topic | mistakes | daily
-    ref         TEXT,                   -- test number, section id, date...
+    mode        TEXT NOT NULL,          -- test | quick | section | topic | mistakes | daily | group
+    ref         TEXT,                   -- test number, section id, date, group chat id...
     score       INTEGER NOT NULL,
     total       INTEGER NOT NULL,
     passed      INTEGER NOT NULL,
@@ -60,6 +60,18 @@ CREATE TABLE IF NOT EXISTS achievements (
     code      TEXT NOT NULL,
     earned_at TEXT NOT NULL,
     PRIMARY KEY (user_id, code)
+);
+
+-- Running totals per player per group chat, for that chat's own leaderboard.
+CREATE TABLE IF NOT EXISTS group_scores (
+    chat_id   INTEGER NOT NULL,
+    user_id   INTEGER NOT NULL,
+    points    INTEGER NOT NULL DEFAULT 0,
+    rounds    INTEGER NOT NULL DEFAULT 0,
+    wins      INTEGER NOT NULL DEFAULT 0,
+    correct   INTEGER NOT NULL DEFAULT 0,
+    answered  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (chat_id, user_id)
 );
 """
 
@@ -325,11 +337,36 @@ class Store:
             "SELECT COUNT(*) + 1 r FROM users WHERE xp > ?", (row["xp"],)
         ).fetchone()["r"]
 
+    # ---------------------------------------------------------- group play
+    def add_group_result(self, chat_id: int, user_id: int, points: int, correct: int,
+                         answered: int, won: bool) -> None:
+        self.conn.execute(
+            "INSERT INTO group_scores (chat_id, user_id, points, rounds, wins, correct, answered) "
+            "VALUES (?,?,?,1,?,?,?) ON CONFLICT(chat_id, user_id) DO UPDATE SET "
+            "points = points + excluded.points, rounds = rounds + 1, wins = wins + excluded.wins, "
+            "correct = correct + excluded.correct, answered = answered + excluded.answered",
+            (chat_id, user_id, points, int(won), correct, answered),
+        )
+        self.conn.commit()
+
+    def group_leaderboard(self, chat_id: int, limit: int = 10) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT g.*, u.username, u.first_name FROM group_scores g "
+            "LEFT JOIN users u ON u.user_id = g.user_id "
+            "WHERE g.chat_id=? AND g.rounds > 0 ORDER BY g.points DESC, g.wins DESC LIMIT ?",
+            (chat_id, limit),
+        ).fetchall()
+
+    def group_wins(self, user_id: int) -> int:
+        return self.conn.execute(
+            "SELECT COALESCE(SUM(wins),0) w FROM group_scores WHERE user_id=?", (user_id,)
+        ).fetchone()["w"]
+
     def all_user_ids(self) -> list[int]:
         return [r["user_id"] for r in self.conn.execute("SELECT user_id FROM users").fetchall()]
 
     def reset_user(self, user_id: int) -> None:
-        for tbl in ("attempts", "answers", "mistakes", "achievements"):
+        for tbl in ("attempts", "answers", "mistakes", "achievements", "group_scores"):
             self.conn.execute(f"DELETE FROM {tbl} WHERE user_id=?", (user_id,))
         self.conn.execute(
             "UPDATE users SET xp=0, streak_days=0, longest_streak=0, last_active=NULL WHERE user_id=?",

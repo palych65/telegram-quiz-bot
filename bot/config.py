@@ -78,6 +78,17 @@ TIME_LIMIT_MIN: int = int(_TEST.get("time_limit_min", 20))
 # every question lands in at least one test. The live count is len(bank.tests).
 NUM_TESTS: int = int(_TEST.get("min_tests", 20))
 
+# Group quizzes: the bot posts questions in a group chat and members race to answer.
+_GROUP = QUIZ.get("group", {})
+GROUP_QUESTIONS: int = int(_GROUP.get("questions", 10))    # default round length
+GROUP_SECONDS: int = int(_GROUP.get("seconds", 20))        # time to answer each question
+GROUP_MAX_QUESTIONS = 30                  # cap for /quiz N
+GROUP_PAUSE_SECONDS = 4                   # between the reveal and the next question
+GROUP_IDLE_STOP = 2                       # unanswered questions in a row that end a round
+GROUP_POINTS = 100                        # for a correct answer...
+GROUP_SPEED_BONUS = 50                    # ...plus up to this much for answering fast
+XP_GROUP_WIN = 50                         # winning a round against at least one other player
+
 QUICK_TEST_SIZE = 10
 DAILY_CHALLENGE_SIZE = 10
 MISTAKE_DRILL_SIZE = 15

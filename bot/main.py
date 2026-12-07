@@ -7,11 +7,11 @@ import os
 import sys
 from logging.handlers import RotatingFileHandler
 
-from telegram import BotCommand
+from telegram import BotCommand, BotCommandScopeAllGroupChats, BotCommandScopeAllPrivateChats
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler,
-                          CommandHandler, PicklePersistence)
+                          CommandHandler, PicklePersistence, filters)
 
-from . import handlers
+from . import group, handlers
 from .config import BOT_TOKEN, PERSISTENCE_PATH, REMINDER_HOUR, ROOT, TZ
 from .content import Bank
 from .db import Store
@@ -55,12 +55,23 @@ def commands(n_tests: int) -> list[BotCommand]:
         BotCommand("leaderboard", "Top learners"),
         BotCommand("achievements", "Your badges"),
         BotCommand("settings", "Timer, reminders, snooze"),
+        BotCommand("quiz", "Play with a group"),
         BotCommand("help", "How this bot works"),
     ]
 
 
+GROUP_COMMANDS = [
+    BotCommand("quiz", "Start a group quiz (e.g. /quiz 15 science)"),
+    BotCommand("stop", "End the running quiz"),
+    BotCommand("top", "This chat's leaderboard"),
+    BotCommand("help", "How group quizzes work"),
+]
+
+
 async def _post_init(app: Application) -> None:
-    await app.bot.set_my_commands(commands(len(handlers.BANK.tests)))
+    await app.bot.set_my_commands(commands(len(handlers.BANK.tests)),
+                                  scope=BotCommandScopeAllPrivateChats())
+    await app.bot.set_my_commands(GROUP_COMMANDS, scope=BotCommandScopeAllGroupChats())
     me = await app.bot.get_me()
     log.info("running as @%s", me.username)
 
@@ -84,19 +95,25 @@ def build() -> Application:
            .post_init(_post_init)
            .build())
 
-    app.add_handler(CommandHandler("start", handlers.cmd_start))
-    app.add_handler(CommandHandler("help", handlers.cmd_help))
-    app.add_handler(CommandHandler("test", handlers.cmd_test))
-    app.add_handler(CommandHandler("tests", handlers.cmd_test))
-    app.add_handler(CommandHandler("quick", handlers.cmd_quick))
-    app.add_handler(CommandHandler("cards", handlers.cmd_cards))
-    app.add_handler(CommandHandler("daily", handlers.cmd_daily))
-    app.add_handler(CommandHandler("mistakes", handlers.cmd_mistakes))
-    app.add_handler(CommandHandler("progress", handlers.cmd_progress))
-    app.add_handler(CommandHandler("leaderboard", handlers.cmd_leaderboard))
-    app.add_handler(CommandHandler("achievements", handlers.cmd_achievements))
-    app.add_handler(CommandHandler("settings", handlers.cmd_settings))
-    app.add_handler(CommandHandler("bankstats", handlers.cmd_stats))
+    # Solo practice lives in private chats...
+    private = filters.ChatType.PRIVATE
+    for name, fn in (("start", handlers.cmd_start), ("help", handlers.cmd_help),
+                     ("test", handlers.cmd_test), ("tests", handlers.cmd_test),
+                     ("quick", handlers.cmd_quick), ("cards", handlers.cmd_cards),
+                     ("daily", handlers.cmd_daily), ("mistakes", handlers.cmd_mistakes),
+                     ("progress", handlers.cmd_progress),
+                     ("leaderboard", handlers.cmd_leaderboard),
+                     ("achievements", handlers.cmd_achievements),
+                     ("settings", handlers.cmd_settings), ("bankstats", handlers.cmd_stats),
+                     ("quiz", handlers.cmd_group_invite)):
+        app.add_handler(CommandHandler(name, fn, filters=private))
+    # ...group quizzes in group chats.
+    groups = filters.ChatType.GROUPS
+    app.add_handler(CommandHandler("quiz", group.cmd_quiz, filters=groups))
+    app.add_handler(CommandHandler("stop", group.cmd_stop, filters=groups))
+    app.add_handler(CommandHandler(["top", "leaderboard"], group.cmd_top, filters=groups))
+    app.add_handler(CommandHandler(["start", "help"], group.cmd_help, filters=groups))
+    app.add_handler(CallbackQueryHandler(group.on_callback, pattern=r"^g[aq]:"))
     app.add_handler(CallbackQueryHandler(handlers.on_callback))
     app.add_error_handler(handlers.on_error)
 

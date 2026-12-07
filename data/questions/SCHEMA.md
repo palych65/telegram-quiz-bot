@@ -45,6 +45,10 @@ A file is either a bare list of questions, or an object with a `questions` key:
 Vary where the correct answer sits. If it is always the first option, players learn to
 press A.
 
+Group quizzes (`/quiz` in a group chat) use only questions with one correct answer
+(`single`, `truefalse`, `pair`), because a shared message cannot hold each player's
+pick-two selection. Everything else uses every question.
+
 ## Types
 
 - **`single`** — pick one. The default and the most common.

@@ -6,8 +6,9 @@ import html
 
 from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup as K
 
-from .config import (PASS_MARK, QUESTIONS_PER_TEST, QUIZ_NAME, QUIZ_TAGLINE, SECTION_RUN_SIZE,
-                     SNOOZE_OPTIONS, TIME_LIMIT_MIN, TOPIC_RUN_SIZE, Section)
+from .config import (GROUP_POINTS, GROUP_SPEED_BONUS, PASS_MARK, QUESTIONS_PER_TEST, QUIZ_NAME,
+                     QUIZ_TAGLINE, SECTION_RUN_SIZE, SNOOZE_OPTIONS, TIME_LIMIT_MIN,
+                     TOPIC_RUN_SIZE, XP_GROUP_WIN, Section)
 from .content import Category, Question, Topic
 from .gamification import ACHIEVEMENTS, level_for, progress_bar
 from .quiz import Session
@@ -47,7 +48,7 @@ def _need(test_size: int) -> int:
 
 def main_menu(name: str, xp: int, streak: int, mistakes: int, tests_passed: int,
               daily_done: bool, n_tests: int, test_size: int = QUESTIONS_PER_TEST,
-              has_cards: bool = False) -> tuple[str, K]:
+              has_cards: bool = False, group_button: bool = True) -> tuple[str, K]:
     title, into, to_next = level_for(xp)
     nxt = f"  ·  {to_next:,} XP to next rank" if to_next else "  ·  max rank"
     streak_line = f"🔥 {streak}-day streak" if streak else "🔥 No streak yet — start one today"
@@ -73,8 +74,9 @@ def main_menu(name: str, xp: int, streak: int, mistakes: int, tests_passed: int,
          B("🏅 Achievements", callback_data="ach")],
         [B("🏆 Leaderboard", callback_data="lead"),
          B("⚙️ Settings", callback_data="set")],
-        [B("❓ How it works", callback_data="help")],
-    ])
+    ] + ([[B("👥 Quiz with a group", callback_data="grp"),
+           B("❓ How it works", callback_data="help")]] if group_button
+         else [[B("❓ How it works", callback_data="help")]]))
     return text, kb
 
 
@@ -413,7 +415,7 @@ def render_progress(stats: dict, user, best: dict, sec_rows, weak, recent, rank:
     if recent:
         lines.append("\n<b>Recent attempts</b>")
         for r in recent:
-            tag = {"test": f"Test {r['ref']}", "quick": "Quick",
+            tag = {"test": f"Test {r['ref']}", "quick": "Quick", "group": "👥 Group quiz",
                    "section": "📚 " + names.get(r["ref"], str(r["ref"])),
                    "mistakes": "Mistakes", "daily": "Daily",
                    "topic": "📇 " + (topic_titles or {}).get(r["ref"], "Topic"),
@@ -540,10 +542,12 @@ def help_text(n_tests: int, test_size: int = QUESTIONS_PER_TEST, has_cards: bool
         "🎯 <b>Daily Challenge</b> — 10 questions, the same set for everyone each day. "
         "Compare scores with your group.\n"
         "🔁 <b>Mistakes</b> — every question you got wrong goes into your mistake bank. Answer it "
-        "correctly twice and it retires. This is the single fastest way to improve.\n\n"
+        "correctly twice and it retires. This is the single fastest way to improve.\n"
+        "👥 <b>Group quiz</b> — add me to a group chat and send /quiz there: I post the "
+        "questions, everyone races to answer, and the chat gets its own leaderboard.\n\n"
         "<b>Compete</b>\n"
-        "Every answer earns XP. Keep a daily streak, unlock achievements and climb the "
-        "🏆 leaderboard against everyone using this bot.\n\n"
+        "Every answer earns XP, in private or in a group. Keep a daily streak, unlock "
+        "achievements and climb the 🏆 leaderboard against everyone using this bot.\n\n"
         "<b>Question types</b>\n"
         "• Pick one answer\n• Pick <b>two</b> answers (press Submit)\n• True or false\n"
         "• Which of two statements is correct\n\n"
@@ -551,7 +555,159 @@ def help_text(n_tests: int, test_size: int = QUESTIONS_PER_TEST, has_cards: bool
         "/start — main menu\n/test 7 — jump straight to a test\n/quick — 10 random questions\n"
         + ("/cards — fact cards by topic\n" if has_cards else "")
         + "/daily — today's challenge\n/mistakes — drill your mistake bank\n/progress — your stats\n"
+        "/quiz — play with a group\n"
         "/leaderboard — top learners\n/achievements — badges\n"
         "/settings — timer, reminders &amp; snooze\n"
         "/help — this screen"
     )
+
+
+# --------------------------------------------------------------- group play
+GROUP_LIST_MAX = 15          # names listed under a reveal or in the results
+
+
+def player_name(first_name: str | None, username: str | None, user_id: int) -> str:
+    return first_name or (f"@{username}" if username else f"Player {user_id % 10000}")
+
+
+def _answer_rows(q: Question, cb) -> list:
+    """Answer buttons for a single-answer question; cb(i) gives each one's callback data."""
+    if q.type == "truefalse":
+        return [[B(opt, callback_data=cb(i)) for i, opt in enumerate(q.options)]]
+    if len(q.options) == 2:
+        return [[B(f"{LETTERS[i]}  {trim(opt, 45)}", callback_data=cb(i))]
+                for i, opt in enumerate(q.options)]
+    return [[B(LETTERS[j], callback_data=cb(j)) for j in range(i, min(i + 4, len(q.options)))]
+            for i in range(0, len(q.options), 4)]
+
+
+def option_label(q: Question, i: int) -> str:
+    """How an answer is named back to a player: the letter, or True/False itself."""
+    return q.options[i] if q.type == "truefalse" else LETTERS[i]
+
+
+def _group_head(number: int, total: int, section: str) -> str:
+    return f"👥 <b>Question {number}/{total}</b>  ·  {esc(section)}"
+
+
+def group_intro(n: int, seconds: int, section: str | None, starter: str) -> str:
+    scope = f"from <b>{esc(section)}</b>" if section else "from every section"
+    return (f"👥 <b>Group quiz</b> — started by {esc(starter)}\n\n"
+            f"{n} questions {scope}, {seconds} seconds each. Everyone in the chat can play: "
+            f"tap an answer to lock it in. A correct answer scores {GROUP_POINTS}–{GROUP_POINTS + GROUP_SPEED_BONUS} points, "
+            f"more the faster you are.\n\n"
+            f"<i>Every answer also counts towards your own XP, streak and mistake bank.</i>\n\n"
+            f"First question coming up…")
+
+
+def group_question(q: Question, number: int, total: int, section: str, seconds: int,
+                   round_id: str, idx: int) -> tuple[str, K]:
+    hint = ("\n<i>Which of these two statements is correct?</i>" if q.type == "pair" else "")
+    body = [_group_head(number, total, section) + "\n", f"<b>{esc(q.question)}</b>{hint}\n"]
+    if q.type != "truefalse":
+        for i, opt in enumerate(q.options):
+            body.append(f"▫️ <b>{LETTERS[i]}</b>  {esc(opt)}")
+    body.append(f"\n⏳ {seconds} seconds — first answer counts, faster scores more")
+    return "\n".join(body), K(_answer_rows(q, lambda i: f"ga:{round_id}:{idx}:{i}"))
+
+
+def group_reveal(q: Question, number: int, total: int, section: str,
+                 results: list[tuple[str, int, bool, int]]) -> str:
+    """results: (name, chosen option, correct, points), best first."""
+    body = [_group_head(number, total, section) + "\n", f"<b>{esc(q.question)}</b>\n"]
+    for i, opt in enumerate(q.options):
+        body.append(f"{'✅' if i in q.answer else '▫️'} <b>{LETTERS[i]}</b>  {esc(opt)}")
+    if q.explanation:
+        body.append(f"\n💡 <i>{esc(q.explanation)}</i>")
+    right = [r for r in results if r[2]]
+    wrong = [r for r in results if not r[2]]
+    if not results:
+        body.append("\n<i>Nobody answered.</i>")
+    else:
+        body.append("")
+        if right:
+            shown = ", ".join(f"{esc(n)} +{p}" for n, _, _, p in right[:GROUP_LIST_MAX])
+            more = f" and {len(right) - GROUP_LIST_MAX} more" if len(right) > GROUP_LIST_MAX else ""
+            body.append(f"✅ {shown}{more}")
+        if wrong:
+            shown = ", ".join(f"{esc(n)} ({esc(option_label(q, c))})"
+                              for n, c, _, _ in wrong[:GROUP_LIST_MAX])
+            more = f" and {len(wrong) - GROUP_LIST_MAX} more" if len(wrong) > GROUP_LIST_MAX else ""
+            body.append(f"❌ {shown}{more}")
+    return "\n".join(body)
+
+
+def group_results(standings: list[tuple[str, int, int, int]], asked: int, reason: str,
+                  winner: str | None, unlocked: list[str], again: str,
+                  bot_username: str | None) -> tuple[str, K]:
+    """standings: (name, points, correct, answered), best first."""
+    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+    head = {"done": "🏁 <b>Quiz over!</b>",
+            "stopped": "🛑 <b>Quiz stopped.</b>",
+            "idle": "💤 <b>Quiz paused</b> — nobody answered the last few questions."}[reason]
+    lines = [f"{head}  {asked} question{'s' if asked != 1 else ''} played.\n"]
+    if not standings:
+        lines.append("<i>No answers this time.</i>")
+    for i, (name, pts, correct, answered) in enumerate(standings[:GROUP_LIST_MAX], 1):
+        lines.append(f"{medals.get(i, f'{i}.')} <b>{esc(name)}</b> — {pts:,} pts  "
+                     f"({correct}/{answered} right)")
+    if len(standings) > GROUP_LIST_MAX:
+        lines.append(f"<i>…and {len(standings) - GROUP_LIST_MAX} more</i>")
+    if winner:
+        lines.append(f"\n🏆 <b>{esc(winner)} wins!</b>  +{XP_GROUP_WIN} XP")
+    if unlocked:
+        lines.append("\n🏅 " + "\n🏅 ".join(unlocked[:10]))
+    if standings:
+        review = (f'<a href="https://t.me/{bot_username}">@{esc(bot_username)}</a>'
+                  if bot_username else "the bot")
+        lines.append(f"\n<i>Wrong answers are waiting in each player's 🔁 mistake bank — "
+                     f"open {review} privately to review them.</i>")
+    kb = K([[B("▶️ Play again", callback_data=again),
+             B("🏆 Chat leaderboard", callback_data="gq:top")]])
+    return "\n".join(lines), kb
+
+
+def group_leaderboard(rows) -> tuple[str, K]:
+    lines = ["🏆 <b>This chat's leaderboard</b>  —  all group quizzes\n"]
+    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+    if not rows:
+        lines.append("<i>No group quizzes played here yet. Send /quiz to start one.</i>")
+    for i, r in enumerate(rows, 1):
+        name = player_name(r["first_name"], r["username"], r["user_id"])
+        acc = round(100 * r["correct"] / r["answered"]) if r["answered"] else 0
+        wins = f"  ·  🏆{r['wins']}" if r["wins"] else ""
+        lines.append(f"{medals.get(i, f'{i}.')} <b>{esc(name)}</b> — {r['points']:,} pts  "
+                     f"·  {acc}% right  ·  {r['rounds']} quiz{'zes' if r['rounds'] != 1 else ''}"
+                     f"{wins}")
+    return "\n".join(lines), K([[B("▶️ New quiz", callback_data="gq:new::")]])
+
+
+def group_help(test_size: int, bot_username: str | None) -> str:
+    solo = (f'<a href="https://t.me/{bot_username}">open @{esc(bot_username)}</a>'
+            if bot_username else "message the bot directly")
+    return (
+        f"👥 <b>{esc(QUIZ_NAME)} — group quiz</b>\n\n"
+        "Revise together: I post questions here, everyone taps an answer, and after each one "
+        "I show the right answer, why it is right, and who got it. Faster correct answers "
+        "score more points.\n\n"
+        "<b>Commands</b>\n"
+        "/quiz — start a quiz (10 questions)\n"
+        "/quiz 20 — choose how many questions\n"
+        "/quiz science — questions from one section\n"
+        "/stop — end the quiz (whoever started it, or an admin)\n"
+        "/top — this chat's leaderboard\n\n"
+        f"<i>Every answer also counts towards your own XP, streak and mistake bank. For full "
+        f"{test_size}-question practice tests, mistake drills and your progress, {solo}.</i>"
+    )
+
+
+def private_group_invite(bot_username: str | None) -> tuple[str, K]:
+    text = ("👥 <b>Quiz with a group</b>\n\n"
+            "Add me to a group chat (a class, study group or team), then send /quiz there. "
+            "I post the questions, everyone answers, and the chat gets its own leaderboard. "
+            "Answers still count towards your own XP, streak and mistake bank.")
+    rows = []
+    if bot_username:
+        rows.append([B("➕ Add to a group", url=f"https://t.me/{bot_username}?startgroup=quiz")])
+    rows.append([B("🏠 Menu", callback_data="menu")])
+    return text, K(rows)

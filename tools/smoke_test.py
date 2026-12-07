@@ -72,6 +72,9 @@ def verify_screen(name: str, text: str, kb) -> None:
         check(len(row) <= 8, f"{name}: {len(row)} buttons in one row")
         for btn in row:
             check(bool(btn.text), f"{name}: button with no label")
+            if btn.url:
+                check(btn.url.startswith("https://t.me/"), f"{name}: odd button url {btn.url}")
+                continue
             cd = btn.callback_data
             check(cd is not None, f"{name}: button '{btn.text}' has no callback data")
             check(len(str(cd).encode()) <= 64,
@@ -258,15 +261,17 @@ def main() -> int:
         handlers.init(bank, store)
         tomorrow = (day + dt.timedelta(days=1)).isoformat()
         expired = (day - dt.timedelta(days=1)).isoformat()
+        dm = {"dm": True}                              # has opened a private chat
         cases = {                                      # uid: (streak, idle, settings, expect)
-            901: (3, 0, {}, None),                     # practised today
-            902: (5, 1, {}, "5-day streak ends"),
-            903: (7, 2, {}, "7-day streak ended"),
-            904: (7, 32, {}, None),                    # long lapsed: stopped writing
-            905: (4, 1, {"snooze_until": tomorrow}, None),
-            906: (4, 1, {"reminders": False}, None),
-            907: (1, 3, {"snooze_until": expired}, "A few questions"),
-            908: (2, 5, {}, None),                     # off the back-off schedule
+            901: (3, 0, dm, None),                     # practised today
+            902: (5, 1, dm, "5-day streak ends"),
+            903: (7, 2, dm, "7-day streak ended"),
+            904: (7, 32, dm, None),                    # long lapsed: stopped writing
+            905: (4, 1, {**dm, "snooze_until": tomorrow}, None),
+            906: (4, 1, {**dm, "reminders": False}, None),
+            907: (1, 3, {**dm, "snooze_until": expired}, "A few questions"),
+            908: (2, 5, dm, None),                     # off the back-off schedule
+            909: (5, 1, {}, None),                     # only ever met in a group quiz
         }
         for user_id, (streak, idle, settings, _) in cases.items():
             set_user(user_id, streak, idle, _json.dumps(settings))
@@ -288,6 +293,152 @@ def main() -> int:
                 check(expect in sent.get(user_id, ""),
                       f"user {user_id} should get '{expect}', got {sent.get(user_id)!r}")
         check(uid not in sent, "reminder sent to a user who practised today")
+
+        # ---- group quizzes: simulated members, a fake clock and a fake Telegram
+        from types import SimpleNamespace as NS
+        from bot import group
+        from bot.config import XP_GROUP_WIN
+        GCHAT = -100123
+        posts: list[tuple[str, str]] = []                    # (send | edit | reply, text)
+
+        class GJob:
+            def __init__(self, cb, data, chat_id):
+                self.callback, self.data, self.chat_id, self.removed = cb, data, chat_id, False
+
+            def schedule_removal(self):
+                self.removed = True
+
+        class GQueue:
+            def __init__(self):
+                self.jobs: list[GJob] = []
+
+            def run_once(self, cb, when, chat_id=None, data=None, name=None):
+                self.jobs.append(GJob(cb, data, chat_id))
+                return self.jobs[-1]
+
+        class GBot:
+            username, admins, next_id = "test_quiz_bot", set(), 100
+
+            async def send_message(self, chat_id, text, reply_markup=None, **k):
+                GBot.next_id += 1
+                posts.append(("send", text))
+                verify_screen(f"group post {GBot.next_id}", text, reply_markup)
+                return NS(message_id=GBot.next_id)
+
+            async def edit_message_text(self, text, chat_id=None, message_id=None,
+                                        reply_markup=None, **k):
+                posts.append(("edit", text))
+                verify_screen(f"group reveal {message_id}", text, reply_markup)
+
+            async def get_chat_member(self, chat_id, user_id):
+                return NS(status="administrator" if user_id in GBot.admins else "member")
+
+        jq, gbot = GQueue(), GBot()
+
+        def gctx(job=None, args=None):
+            return NS(bot=gbot, job_queue=jq, job=job, args=args or [])
+
+        class GMsg:
+            async def reply_text(self, text, reply_markup=None, **k):
+                posts.append(("reply", text))
+                verify_screen("group reply", text, reply_markup)
+
+        toasts: list[str] = []
+
+        def gupd(user, data=None):
+            async def answer(text=None, **k):
+                toasts.append(text or "")
+            q = NS(data=data, answer=answer) if data is not None else None
+            return NS(effective_user=user, effective_chat=NS(id=GCHAT, type="supergroup"),
+                      effective_message=GMsg(), callback_query=q)
+
+        ann = NS(id=5001, username="ann", first_name="Ann")
+        bo = NS(id=5002, username=None, first_name="Bo")
+        cy = NS(id=5003, username="cy", first_name=None)
+
+        async def tick():
+            """The clock runs to the next pending job (next question, or time up)."""
+            job = next((j for j in jq.jobs if not j.removed), None)
+            if job:
+                job.removed = True
+                await job.callback(gctx(job=job))
+            return job
+
+        async def play(args, answer_rule):
+            await group.cmd_quiz(gupd(ann), gctx(args=args))
+            rnd = group.ROUNDS.get(GCHAT)
+            while GCHAT in group.ROUNDS:
+                await tick()
+                if rnd.open:
+                    q = bank.get(rnd.question_ids[rnd.idx])
+                    wrong = next(i for i in range(len(q.options)) if i not in q.answer)
+                    for who in answer_rule(rnd.idx):
+                        pick = q.answer[0] if who is not cy else wrong
+                        await group.on_callback(gupd(who, f"ga:{rnd.id}:{rnd.idx}:{pick}"), gctx())
+                    if answer_rule(rnd.idx) and rnd.open:
+                        before = len(toasts)
+                        await group.on_callback(gupd(ann, f"ga:{rnd.id}:{rnd.idx}:0"), gctx())
+                        check("already answered" in toasts[before], "a second tap was accepted")
+            return rnd
+
+        async def group_flow():
+            # 1. a full round: Ann and Bo always right (Ann first), Cy always wrong
+            rnd = await play(["5"], lambda i: [ann, bo, cy])
+            check(rnd.total == 5 and rnd.idx == 5, f"round played {rnd.idx}/{rnd.total} questions")
+            results = posts[-1][1]
+            check("Quiz over" in results and "Ann wins" in results,
+                  f"round results wrong: {results[:200]!r}")
+            reveals = [p for k, p in posts if k == "edit"]
+            check(len(reveals) == 5, f"{len(reveals)} reveals for 5 questions")
+            check(all("✅ Ann +" in r for r in reveals), "a reveal does not credit Ann")
+            lb = {r["user_id"]: r for r in store.group_leaderboard(GCHAT)}
+            check(set(lb) == {5001, 5002, 5003}, "group leaderboard is missing players")
+            check(lb[5001]["wins"] == 1 and lb[5002]["wins"] == 0, "the win went to the wrong player")
+            check(lb[5003]["points"] == 0 and lb[5003]["answered"] == 5, "Cy's tally is wrong")
+            check(lb[5001]["points"] >= 5 * 100, "Ann scored too few points")
+            check(store.mistake_count(5003) == 5, "group mistakes did not reach the mistake bank")
+            check({"group_play", "group_win"} <= store.earned(5001), "Ann's group badges missing")
+            check(store.get_user(5001)["xp"] == 5 * 10 + XP_GROUP_WIN, "Ann's XP is wrong")
+            check(store.get_user(5003)["streak_days"] == 1, "a group answer did not count as practice")
+            check(not store.get_settings(5003).get("dm"), "a group-only player was marked as DM-able")
+
+            # stale buttons and a second quiz while one runs
+            await group.on_callback(gupd(bo, f"ga:{rnd.id}:0:0"), gctx())
+            check(toasts[-1] == "This question has closed.", "a stale button was accepted")
+
+            # 2. /stop: refused for an ordinary member, allowed for whoever started it
+            await group.cmd_quiz(gupd(ann), gctx(args=["3", "history"]))
+            r2 = group.ROUNDS[GCHAT]
+            check(all(bank.get(q).section == "history" for q in r2.question_ids) or
+                  "history" not in bank.sections, "/quiz history drew other sections")
+            await group.cmd_quiz(gupd(bo), gctx())
+            check("already running" in posts[-1][1], "two quizzes ran in one chat")
+            await tick()
+            await group.cmd_stop(gupd(bo), gctx())
+            check("Only" in posts[-1][1] and GCHAT in group.ROUNDS, "a member stopped someone's quiz")
+            await group.cmd_stop(gupd(ann), gctx())
+            check(GCHAT not in group.ROUNDS and "Quiz stopped" in posts[-1][1], "/stop did not end it")
+
+            # 3. nobody answers: the round gives up rather than posting into the void
+            r3 = await play(["10"], lambda i: [])
+            check(r3.idx == 2 and "Quiz paused" in posts[-1][1], "an idle round kept going")
+
+            # 4. play again from the results button, leaderboard, help, unknown section
+            await group.on_callback(gupd(cy, "gq:new:2:"), gctx())
+            check(GCHAT in group.ROUNDS and group.ROUNDS[GCHAT].total == 2, "Play again failed")
+            await group.cmd_stop(gupd(cy), gctx())
+            await group.on_callback(gupd(cy, "gq:top"), gctx())
+            check("Ann" in posts[-1][1] and "Bo" in posts[-1][1], "chat leaderboard lacks names")
+            await group.cmd_top(gupd(bo), gctx())
+            await group.cmd_help(gupd(bo), gctx())
+            await group.cmd_quiz(gupd(bo), gctx(args=["astrology"]))
+            check("don't know the section" in posts[-1][1], "an unknown section was accepted")
+
+        asyncio.run(group_flow())
+        verify_screen("group invite", *ui.private_group_invite("test_quiz_bot"))
+        verify_screen("group leaderboard empty", *ui.group_leaderboard([]))
+        print(f"  Group quiz: {sum(1 for k, _ in posts if k == 'edit')} questions revealed, "
+              f"{len(posts)} messages")
 
         # ---- fact cards: every page renders, and a topic run flows through the handlers
         if bank.topics:

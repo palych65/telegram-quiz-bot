@@ -44,6 +44,9 @@ ACHIEVEMENTS: dict[str, Achievement] = {a.code: a for a in [
     Achievement("daily_5",      "📅", "Daily Habit",      "Complete 5 daily challenges"),
     Achievement("daily_20",     "🗓", "Unbreakable",       "Complete 20 daily challenges"),
     Achievement("topics_10",    "📇", "Well Rounded",      "Practise 10 different fact-card topics"),
+    Achievement("group_play",   "👥", "Study Buddy",       "Play a group quiz"),
+    Achievement("group_win",    "🏆", "Champion",          "Win a group quiz against at least one other player"),
+    Achievement("group_win_10", "👑", "Reigning Champion", "Win 10 group quizzes"),
 ]}
 
 

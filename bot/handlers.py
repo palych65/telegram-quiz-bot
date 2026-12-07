@@ -7,7 +7,7 @@ import random
 import time
 
 from telegram import InlineKeyboardButton as B, InlineKeyboardMarkup as K, Update
-from telegram.constants import ParseMode
+from telegram.constants import ChatType, ParseMode
 from telegram.error import BadRequest
 from telegram.ext import ContextTypes
 
@@ -50,6 +50,11 @@ async def _send(update: Update, text: str, kb: K | None = None, *, edit: bool = 
 def _user(update: Update):
     u = update.effective_user
     STORE.ensure_user(u.id, u.username, u.first_name)
+    # Telegram only lets a bot message people who have opened a private chat with it, so
+    # remember who has: players met only in group quizzes get no reminders.
+    if getattr(update.effective_chat, "type", None) == ChatType.PRIVATE:
+        if not STORE.get_settings(u.id).get("dm"):
+            STORE.set_setting(u.id, "dm", True)
     return u
 
 
@@ -82,7 +87,7 @@ async def show_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         u.first_name or "there", row["xp"], live_streak(row),
         STORE.mistake_count(u.id), stats["tests_passed"],
         STORE.did_daily(u.id, today().isoformat()), len(BANK.tests), BANK.test_size,
-        bool(BANK.topics),
+        bool(BANK.topics), group_button=True,
     )
     await _send(update, text, kb)
 
@@ -239,6 +244,13 @@ def _help_text() -> str:
     return ui.help_text(len(BANK.tests), BANK.test_size, bool(BANK.topics))
 
 
+async def cmd_group_invite(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """/quiz in a private chat: group quizzes happen in groups, so explain how."""
+    _user(update)
+    text, kb = ui.private_group_invite(context.bot.username)
+    await _send(update, text, kb, edit=False)
+
+
 async def cmd_test(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     _user(update)
     args = context.args or []
@@ -341,6 +353,10 @@ async def cmd_stats(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     q = update.callback_query
     data = q.data or ""
+    if getattr(update.effective_chat, "type", ChatType.PRIVATE) != ChatType.PRIVATE:
+        # Solo menus only live in private chats; group buttons go to group.on_callback.
+        await q.answer()
+        return
     _user(update)
     uid = update.effective_user.id
     await q.answer()
@@ -348,6 +364,9 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     if data == "menu":
         context.user_data.pop("session", None)
         return await show_menu(update, context)
+    if data == "grp":
+        text, kb = ui.private_group_invite(context.bot.username)
+        return await _send(update, text, kb)
     if data == "help":
         return await _send(update, _help_text(), K([[B("🏠 Menu", callback_data="menu")]]))
     if data.startswith("tests:"):
@@ -495,7 +514,7 @@ async def daily_reminder(context: ContextTypes.DEFAULT_TYPE) -> None:
     """
     for uid in STORE.all_user_ids():
         s = _settings(uid)
-        if not s.get("reminders", True) or _snoozed_until(s):
+        if not s.get("dm") or not s.get("reminders", True) or _snoozed_until(s):
             continue
         row = STORE.get_user(uid)
         idle = days_idle(row)
